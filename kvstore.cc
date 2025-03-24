@@ -11,6 +11,7 @@
 #include <set>
 #include <string>
 #include <utility>
+#include <fstream>
 
 static const std::string DEL = "~DELETED~";
 const uint32_t MAXSIZE       = 2 * 1024 * 1024;
@@ -76,6 +77,7 @@ void KVStore::put(uint64_t key, const std::string &val) {
         nxtsize += 12 + val.length();
     } else
         nxtsize = nxtsize - res.length() + val.length(); // change string
+        
     if (nxtsize + 10240 + 32 <= MAXSIZE)
         s->insert(key, val); // 小于等于（不超过） 2MB
     else {
@@ -271,7 +273,79 @@ void KVStore::scan(uint64_t key1, uint64_t key2, std::list<std::pair<uint64_t, s
 
 void KVStore::compaction() {
     int curLevel = 0;
-    // TODO here
+    for (curLevel; curLevel < totalLevel; ++curLevel) {
+        std::string path = "./data/level-" + std::to_string(curLevel) + "/";
+        std::vector<std::string> files;
+        int nums = utils::scanDir(path, files);
+        
+        // 如果当前层的文件数量超过阈值，则进行合并
+        if (files.size() > (1 << (curLevel + 1))) {
+            sstable newSSTable; // 创建新的 SSTable
+            
+            // 用于存储合并后的数据
+            std::vector<std::pair<uint64_t, std::string>> mergedData;
+            std::vector<sstablehead> heads;
+
+            // 读取所有 SSTable 文件的头信息
+            for (const auto& file : files) {
+                sstablehead head;
+                head.loadFileHead((path + file).data());
+                heads.push_back(head);
+            }
+
+            // 使用优先队列合并数据
+            auto cmp = [](const std::pair<uint64_t, std::string>& a, const std::pair<uint64_t, std::string>& b) {
+                return a.first > b.first; // 小根堆
+            };
+            std::priority_queue<std::pair<uint64_t, std::string>, std::vector<std::pair<uint64_t, std::string>>, decltype(cmp)> minHeap(cmp);
+
+            // 将每个 SSTable 的第一个元素放入堆中
+            for (size_t i = 0; i < heads.size(); ++i) {
+                sstable ss;
+                ss.loadFile(heads[i].getFilename().data());
+                if (ss.getCnt() > 0) {
+                    minHeap.push({ss.getKey(0), ss.getData(0)}); // 假设 getKey 和 getData 方法存在
+                }
+            }
+
+            // 合并数据
+            while (!minHeap.empty()) {
+                auto current = minHeap.top();
+                minHeap.pop();
+                mergedData.push_back(current);
+
+                // 处理当前 SSTable 的下一个元素
+                for (size_t i = 0; i < heads.size(); ++i) {
+                    sstable ss;
+                    ss.loadFile(heads[i].getFilename().data());
+                    if (ss.getKey(0) == current.first) {
+                        // 取出下一个元素
+                        if (ss.getCnt() > 1) {
+                            minHeap.push({ss.getKey(1), ss.getData(1)});
+                        }
+                    }
+                }
+            }
+
+            // 将合并后的数据写入新的 SSTable
+            for (const auto& entry : mergedData) {
+                newSSTable.insert(entry.first, entry.second);
+            }
+
+            // 保存新的 SSTable
+            newSSTable.putFile((path + "merged_" + std::to_string(curLevel) + ".sst").data());
+
+            // 删除旧的 SSTable 文件
+            for (const auto& file : files) {
+                utils::rmfile((path + file).data());
+            }
+
+            // 更新索引
+            for (const auto& entry : mergedData) {
+                addsstable(newSSTable, curLevel + 1); // 将新的 SSTable 添加到下一级
+            }
+        }
+    }
 }
 
 void KVStore::delsstable(std::string filename) {
@@ -312,5 +386,20 @@ char strBuf[2097152];
  * @return A string containing the read bytes.
  */
 std::string KVStore::fetchString(std::string file, int startOffset, uint32_t len) {
-    // TODO here
+    std::ifstream infile(file, std::ios::binary); // 以二进制模式打开文件
+    if (!infile) {
+        std::cerr << "无法打开文件: " << file << std::endl;
+        return ""; // 如果文件无法打开，返回空字符串
+    }
+
+    infile.seekg(startOffset); // 定位到指定的偏移量
+    std::string result(len, '\0'); // 创建一个指定长度的字符串，初始值为'\0'
+    
+    infile.read(&(result[0]), len); // 从文件中读取数据到字符串中
+    if (infile.gcount() < len) {
+        std::cerr << "读取文件时发生错误，读取的字节数少于预期。" << std::endl;
+    }
+
+    infile.close(); // 关闭文件
+    return result; // 返回读取的字符串
 }

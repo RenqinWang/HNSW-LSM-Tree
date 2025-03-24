@@ -7,6 +7,10 @@
 #include <string>
 #include <vector>
 
+#include <cstdlib>
+#include <ctime>
+
+
 enum TYPE {
     HEAD,
     NORMAL,
@@ -47,6 +51,7 @@ public:
         bytes   = 0x0;
         curMaxL = 1;
         this->p = p;
+        srand((unsigned)time(nullptr));
         for (int i = 0; i < MAX_LEVEL; ++i)
             head->nxt[i] = tail;
     }
