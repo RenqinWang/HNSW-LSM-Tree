@@ -137,7 +137,9 @@ bool sstable::checkSize(std::string val, int curLevel, int flag) {
     uint32_t nxtBytes = bytes + 12 + val.length();
     if (flag || nxtBytes > MAXSIZE) {
         std::string url = std::string("./data/level-") + std::to_string(curLevel) + "/";
-        url += std::to_string(time) + "-" + std::to_string(++nameSuffix) + ".sst";
+        //url += std::to_string(time) + "-" + std::to_string(++nameSuffix) + ".sst";
+        url += std::to_string(time) + ".sst";
+        // TODO 删除了同名情况
         filename = url;
         putFile(url.data());
         return true;

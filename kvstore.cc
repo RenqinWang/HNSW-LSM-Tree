@@ -31,6 +31,41 @@ struct cmpPoi {
     }
 };
 
+std::vector<std::pair<uint64_t, std::string>> mergeSort( std::vector<std::pair<uint64_t, std::string>> &left, 
+                std::vector<std::pair<uint64_t, std::string>> &right) {
+
+    std::vector<std::pair<uint64_t, std::string>> ret;
+    size_t i = 0, j = 0;  
+    while (i < left.size() && j < right.size()) {  
+        if (left[i].first < right[j].first) {  
+            ret.push_back(left[i]);  
+            ++i;  
+        } else if (left[i].first > right[j].first) {  
+            ret.push_back(right[j]);  
+            ++j;  
+        } else {  
+            // 当键相同，选择右边的值（删除先遇到的）  
+            ret.push_back(right[j]);  
+            ++j;  
+            ++i; // 移动左边的键  
+        }  
+    }  
+    
+    // 将左边剩余元素加入结果  
+    while (i < left.size()) {  
+        ret.push_back(left[i]);  
+        ++i;  
+    }  
+
+    // 将右边剩余元素加入结果  
+    while (j < right.size()) {  
+        ret.push_back(right[j]);  
+        ++j;  
+    } 
+
+    return ret; 
+}
+
 KVStore::KVStore(const std::string &dir) :
     KVStoreAPI(dir) // read from sstables
 {
@@ -273,78 +308,171 @@ void KVStore::scan(uint64_t key1, uint64_t key2, std::list<std::pair<uint64_t, s
 
 void KVStore::compaction() {
     int curLevel = 0;
-    for (curLevel; curLevel < totalLevel; ++curLevel) {
+    
+    for (curLevel = 0; curLevel <= totalLevel; ++curLevel) {
+
+
         std::string path = "./data/level-" + std::to_string(curLevel) + "/";
         std::vector<std::string> files;
         int nums = utils::scanDir(path, files);
         
-        // 如果当前层的文件数量超过阈值，则进行合并
-        if (files.size() > (1 << (curLevel + 1))) {
-            sstable newSSTable; // 创建新的 SSTable
-            
+        // 如果当前层的文件数量超过阈值，则进行合并  
+        if (nums > (1 << (curLevel + 1))) {
+
             // 用于存储合并后的数据
             std::vector<std::pair<uint64_t, std::string>> mergedData;
             std::vector<sstablehead> heads;
 
-            // 读取所有 SSTable 文件的头信息
+            //对得到的文件进行排序
+            std::sort(files.begin(), files.end(), 
+                [](const std::string& a, const std::string& b) {
+                    try {
+                        int numA = std::stoi(a);
+                        int numB = std::stoi(b);
+                        return numA < numB;
+                    } catch (const std::invalid_argument& e) {
+                        return false;
+                    }
+                }
+            );
+
+            // 按顺序读取所有 SSTable 文件的头信息，同时选取时间戳最小的几个文件
+            //同时筛选出需要合并的项目
+            uint64_t conflict_min = INF;
+            uint64_t conflict_max = 0;
+            long fileNum = nums;
             for (const auto& file : files) {
+                // if (curLevel == 0) {
+                //     if (fileNum > 0) {
+                //         fileNum --;
+                //     } else {
+                //         break;
+                //     }
+                // } else {
+                //     if (fileNum > 1 << (curLevel + 1)) {
+                //         fileNum --;
+                //     } else {
+                //         break;
+                //     }
+                // }
                 sstablehead head;
                 head.loadFileHead((path + file).data());
                 heads.push_back(head);
+                conflict_max = conflict_max > head.getMaxV() ? conflict_max : head.getMaxV();
+                conflict_min = conflict_min < head.getMinV() ? conflict_min : head.getMinV();
+                // TODO
+                //if (nums > (curLevel==0?0:(1 << (curLevel + 1)))) {
+                    // sstablehead head;
+                    // head.loadFileHead((path + file).data());
+                    // heads.push_back(head);
+                    // conflict_max = conflict_max > head.getMaxV() ? conflict_max : head.getMaxV();
+                    // conflict_min = conflict_min < head.getMinV() ? conflict_min : head.getMinV();
+                //     nums--;
+                // }
+                // if (head.getMinV() > conflict_max || head.getMaxV() < conflict_min) {
+                //     continue;
+                // } else {
+                //     heads.push_back(head);
+                //     conflict_max = std::max(conflict_max, head.getMaxV());
+                //     conflict_min = std::min(conflict_min, head.getMinV());
+                // }
+                
             }
 
-            // 使用优先队列合并数据
-            auto cmp = [](const std::pair<uint64_t, std::string>& a, const std::pair<uint64_t, std::string>& b) {
-                return a.first > b.first; // 小根堆
-            };
-            std::priority_queue<std::pair<uint64_t, std::string>, std::vector<std::pair<uint64_t, std::string>>, decltype(cmp)> minHeap(cmp);
-
-            // 将每个 SSTable 的第一个元素放入堆中
-            for (size_t i = 0; i < heads.size(); ++i) {
-                sstable ss;
-                ss.loadFile(heads[i].getFilename().data());
-                if (ss.getCnt() > 0) {
-                    minHeap.push({ss.getKey(0), ss.getData(0)}); // 假设 getKey 和 getData 方法存在
+            //获取下一level文件，并筛选
+            std::vector<std::string> nextFiles;
+            std::string nextPath = "./data/level-" + std::to_string(curLevel + 1) + "/";
+            if (!utils::dirExists(nextPath)) {
+                utils::mkdir(nextPath.data());
+                totalLevel++;
+            }
+            int nextNums = utils::scanDir(nextPath, nextFiles);
+            for (const auto& file : nextFiles) {
+                sstablehead head;
+                head.loadFileHead((nextPath + file).data());
+                // if (nums > (curLevel==0?0:(1 << (curLevel + 1)))) {
+                //     sstablehead head;
+                //     head.loadFileHead((path + file).data());
+                //     heads.push_back(head);
+                //     conflict_max = conflict_max > head.getMaxV() ? conflict_max : head.getMaxV();
+                //     conflict_min = conflict_min < head.getMinV() ? conflict_min : head.getMinV();
+                //     nums--;
+                // }
+                if (head.getMinV() > conflict_max || head.getMaxV() < conflict_min) {
+                    continue;
+                } else {
+                    heads.push_back(head);
+                    // conflict_max = std::max(conflict_max, head.getMaxV());
+                    // conflict_min = std::min(conflict_min, head.getMinV());
                 }
             }
 
-            // 合并数据
-            while (!minHeap.empty()) {
-                auto current = minHeap.top();
-                minHeap.pop();
-                mergedData.push_back(current);
-
-                // 处理当前 SSTable 的下一个元素
-                for (size_t i = 0; i < heads.size(); ++i) {
-                    sstable ss;
-                    ss.loadFile(heads[i].getFilename().data());
-                    if (ss.getKey(0) == current.first) {
-                        // 取出下一个元素
-                        if (ss.getCnt() > 1) {
-                            minHeap.push({ss.getKey(1), ss.getData(1)});
-                        }
+            //再次对heads进行排序，保证加入下一行之后仍能保证顺序
+            std::sort(heads.begin(), heads.end(), 
+                [](const sstablehead& a, const sstablehead& b) {
+                    try {
+                        int numA = a.getTime();
+                        int numB = b.getTime();
+                        return numA < numB;
+                    } catch (const std::invalid_argument& e) {
+                        return false;
                     }
                 }
+            );
+
+            // 按顺序读取每个 SSTable 的数据
+            for (size_t i = 0; i < heads.size(); ++i) {
+                //std::vector<std::pair<uint64_t, std::string>> oldData = mergedData;
+                std::vector<std::pair<uint64_t, std::string>> newData;
+                sstable ss;
+                ss.loadFile(heads[i].getFilename().data());
+                for (int j = 0; j < ss.getCnt(); ++j) {
+                    newData.push_back({ss.getKey(j), ss.getData(j)});
+                }
+                mergedData = mergeSort(mergedData, newData);
             }
 
-            // 将合并后的数据写入新的 SSTable
-            for (const auto& entry : mergedData) {
-                newSSTable.insert(entry.first, entry.second);
+
+            // 分割合并后的数据为多个 SSTable
+            long i = 0;
+            uint64_t len = mergedData.size();
+            while (true) {
+                sstable ss;
+                ss.setTime(++TIME);
+
+                //将ss持久化保存为二进制文件
+                while (i < len) {
+                    uint64_t key = mergedData[i].first;
+                    std::string value = mergedData[i].second;
+                    if (ss.checkSize(value, curLevel + 1, 0)) {
+                        break;
+                    } 
+                    ss.insert(key, value);
+                    i++;
+                }
+                if (i >= len) {
+                    ss.checkSize("", curLevel + 1, 1);
+                    addsstable(ss, curLevel + 1);
+                    break;
+                }
+
+                addsstable(ss, curLevel + 1);
             }
 
-            // 保存新的 SSTable
-            newSSTable.putFile((path + "merged_" + std::to_string(curLevel) + ".sst").data());
 
             // 删除旧的 SSTable 文件
-            for (const auto& file : files) {
-                utils::rmfile((path + file).data());
+            for (auto& head : heads) {
+                delsstable(head.getFilename());
             }
 
             // 更新索引
-            for (const auto& entry : mergedData) {
-                addsstable(newSSTable, curLevel + 1); // 将新的 SSTable 添加到下一级
-            }
-        }
+            // for (int i = 0; i <= sstableCount; ++i) {
+            //     sstable newSSTable;
+            //     newSSTable.loadFile((path + "merged_" + std::to_string(curLevel) + "_" + 
+            //                        std::to_string(i) + ".sst").data());
+            //     addsstable(newSSTable, curLevel + 1);
+            // }
+        } 
     }
 }
 
