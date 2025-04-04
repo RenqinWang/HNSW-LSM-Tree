@@ -25,8 +25,9 @@ std::string generateRandomValue(size_t length) {
 
 int main() {
     // 测试参数
-    const int NUM_KEYS = 1024 * 16; // 16384 键值对
+    const int NUM_KEYS = 1024 * 1; // 16384 键值对
     const int VALUE_SIZE = 100;     // 值的大小（字节）
+    const int INTERVAL = 2048;      // 每插入多少个键值对记录一次时间
     
     // 初始化 KVStore
     std::string dir = "./data";
@@ -48,25 +49,50 @@ int main() {
     // 打乱键的顺序，模拟随机访问
     std::random_device rd;
     std::mt19937 g(rd());
-    std::shuffle(keys.begin(), keys.end(), g);
+    //std::shuffle(keys.begin(), keys.end(), g);
     
     // 1. 测试 PUT 操作
     std::cout << "测试 PUT 操作..." << std::endl;
-    auto start_put = std::chrono::high_resolution_clock::now();
+    auto start_put_total = std::chrono::high_resolution_clock::now();
+    auto interval_start = start_put_total;
+    
+    std::vector<double> interval_throughputs;
+    std::vector<double> interval_latencies;
     
     for (int i = 0; i < NUM_KEYS; ++i) {
         store.put(keys[i], values[i]);
+        
+        // 每插入INTERVAL个键值对记录一次时间
+        if ((i + 1) % INTERVAL == 0 || i == NUM_KEYS - 1) {
+            auto interval_end = std::chrono::high_resolution_clock::now();
+            std::chrono::duration<double> interval_elapsed = interval_end - interval_start;
+            
+            int keys_in_interval = (i % INTERVAL == NUM_KEYS - 1) ? 
+                                   (i % INTERVAL) + 1 : INTERVAL;
+            
+            double interval_throughput = keys_in_interval / interval_elapsed.count();
+            double interval_latency = interval_elapsed.count() * 1000 / keys_in_interval;
+            
+            interval_throughputs.push_back(interval_throughput);
+            interval_latencies.push_back(interval_latency);
+            
+            std::cout << "  - 区间 " << (i + 1) / INTERVAL << " (键 " << (i + 1 - INTERVAL) + 1 
+                      << "-" << i + 1 << "): 吞吐量 " << interval_throughput 
+                      << " 操作/秒, 时延 " << interval_latency << " 毫秒" << std::endl;
+            
+            interval_start = interval_end;
+        }
     }
     
-    auto end_put = std::chrono::high_resolution_clock::now();
-    std::chrono::duration<double> elapsed_put = end_put - start_put;
-    double throughput_put = NUM_KEYS / elapsed_put.count();
-    double latency_put = elapsed_put.count() * 1000 / NUM_KEYS; // 毫秒
+    auto end_put_total = std::chrono::high_resolution_clock::now();
+    std::chrono::duration<double> elapsed_put_total = end_put_total - start_put_total;
+    double throughput_put_total = NUM_KEYS / elapsed_put_total.count();
+    double latency_put_total = elapsed_put_total.count() * 1000 / NUM_KEYS; // 毫秒
     
     // 2. 测试 GET 操作
     std::cout << "测试 GET 操作..." << std::endl;
     // 再次打乱键的顺序
-    std::shuffle(keys.begin(), keys.end(), g);
+    //std::shuffle(keys.begin(), keys.end(), g);
     
     auto start_get = std::chrono::high_resolution_clock::now();
     int found_count = 0;
@@ -86,7 +112,7 @@ int main() {
     // 3. 测试 DEL 操作
     std::cout << "测试 DEL 操作..." << std::endl;
     // 再次打乱键的顺序
-    std::shuffle(keys.begin(), keys.end(), g);
+    //std::shuffle(keys.begin(), keys.end(), g);
     
     auto start_del = std::chrono::high_resolution_clock::now();
     int deleted_count = 0;
@@ -107,9 +133,9 @@ int main() {
     std::cout << "测试数据: " << NUM_KEYS << " 键值对，值大小: " << VALUE_SIZE << " 字节\n\n";
     
     std::cout << "PUT 操作:\n";
-    std::cout << "  - 总时间: " << elapsed_put.count() << " 秒\n";
-    std::cout << "  - 吞吐量: " << throughput_put << " 操作/秒\n";
-    std::cout << "  - 平均时延: " << latency_put << " 毫秒\n\n";
+    std::cout << "  - 总时间: " << elapsed_put_total.count() << " 秒\n";
+    std::cout << "  - 总吞吐量: " << throughput_put_total << " 操作/秒\n";
+    std::cout << "  - 总平均时延: " << latency_put_total << " 毫秒\n\n";
     
     std::cout << "GET 操作:\n";
     std::cout << "  - 总时间: " << elapsed_get.count() << " 秒\n";
@@ -122,6 +148,8 @@ int main() {
     std::cout << "  - 吞吐量: " << throughput_del << " 操作/秒\n";
     std::cout << "  - 平均时延: " << latency_del << " 毫秒\n";
     std::cout << "  - 成功删除的键值对: " << deleted_count << " / " << NUM_KEYS << "\n";
+
+    store.reset();
     
     return 0;
 }
