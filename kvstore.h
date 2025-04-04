@@ -5,6 +5,9 @@
 #include "sstable.h"
 #include "sstablehead.h"
 
+#include "../embedding/embedding.h"
+#include <optional>
+
 #include <map>
 #include <set>
 
@@ -17,6 +20,9 @@ private:
     std::vector<sstablehead> sstableIndex[15]; // the sshead for each level
 
     int totalLevel = -1; // 层数
+
+    std::map<uint64_t, std::vector<float>> vectors;
+
 public:
     KVStore(const std::string &dir);
 
@@ -38,4 +44,6 @@ public:
     void addsstable(sstable ss, int level); // 将ss加入缓存
 
     std::string fetchString(std::string file, int startOffset, uint32_t len);
+
+    std::vector<std::pair<std::uint64_t, std::string>> search_knn(std::string query, int k);
 };

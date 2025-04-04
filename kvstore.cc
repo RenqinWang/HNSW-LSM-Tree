@@ -12,6 +12,7 @@
 #include <string>
 #include <utility>
 #include <fstream>
+#include <cmath>
 
 static const std::string DEL = "~DELETED~";
 const uint32_t MAXSIZE       = 2 * 1024 * 1024;
@@ -66,6 +67,32 @@ std::vector<std::pair<uint64_t, std::string>> mergeSort( std::vector<std::pair<u
     return ret; 
 }
 
+const double cal(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) {
+        return 0;
+    }
+    
+    int n = a.size();
+    double dot_product = 0.0;
+    double norm_a = 0.0;
+    double norm_b = 0.0;
+    for (int i = 0; i < n; i++) {
+        dot_product += a[i] * b[i];
+        norm_a += a[i] * a[i];
+        norm_b += b[i] * b[i];
+    }
+    
+    norm_a = sqrt(norm_a);
+    norm_b = sqrt(norm_b);
+    
+    // 计算余弦相似度
+    // if (norm_a == 0.0 || norm_b == 0.0) {
+    //     return 0.0; // 处理零向量情况
+    // }
+    
+    return dot_product / (norm_a * norm_b);
+}
+
 KVStore::KVStore(const std::string &dir) :
     KVStoreAPI(dir) // read from sstables
 {
@@ -106,6 +133,9 @@ KVStore::~KVStore()
  * No return values for simplicity.
  */
 void KVStore::put(uint64_t key, const std::string &val) {
+
+    vectors[key] = embedding_single(val);
+
     uint32_t nxtsize = s->getBytes();
     std::string res  = s->search(key);
     if (!res.length()) { // new add
@@ -185,6 +215,9 @@ std::string KVStore::get(uint64_t key) //
  * Returns false iff the key is not found.
  */
 bool KVStore::del(uint64_t key) {
+
+    vectors.erase(key);
+
     std::string res = get(key);
     if (!res.length())
         return false; // not exist
@@ -197,6 +230,9 @@ bool KVStore::del(uint64_t key) {
  * including memtable and all sstables files.
  */
 void KVStore::reset() {
+
+    vectors.clear();
+
     s->reset(); // 先清空memtable
     std::vector<std::string> files;
     for (int level = 0; level <= totalLevel; ++level) { // 依层清空每一层的sstables
@@ -531,3 +567,69 @@ std::string KVStore::fetchString(std::string file, int startOffset, uint32_t len
     infile.close(); // 关闭文件
     return result; // 返回读取的字符串
 }
+
+
+std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::string query, int k) {
+    // 将查询字符串转换为嵌入向量
+    std::vector<float> query_vector = embedding_single(query);
+    if (query_vector.empty() || k <= 0) {
+        return {}; // 如果无法生成查询向量或k无效，返回空结果
+    }
+    
+    // 使用小顶堆来维护top-k结果，空间复杂度为O(k)
+    // 元组结构：<相似度, 键, 值>
+    using SimKVTuple = std::tuple<double, uint64_t, std::string>;
+    
+    // 使用自定义比较函数创建小顶堆，使得相似度最小的在堆顶
+    auto comp = [](const SimKVTuple& a, const SimKVTuple& b) {
+        return std::get<0>(a) > std::get<0>(b); // 注意这里是大于号，创建小顶堆
+    };
+    std::priority_queue<SimKVTuple, 
+                        std::vector<SimKVTuple>, 
+                        decltype(comp)> 
+        top_k(comp);
+    
+    // 遍历所有向量计算相似度
+    for (const auto& [key, vec] : vectors) {
+        // 计算余弦相似度
+        double similarity = cal(query_vector, vec);
+
+        std::string res = get(key);
+        
+        if (res.length() && res != DEL) {
+            // 如果堆中元素少于k个，直接添加
+            if (top_k.size() < k) {
+                top_k.push(std::make_tuple(similarity, key, res));
+            } 
+            // 否则只有当相似度大于当前堆顶的最小相似度时，才插入
+            else if (similarity > std::get<0>(top_k.top())) {
+                top_k.pop();
+                top_k.push(std::make_tuple(similarity, key, res));
+            }
+        }
+    }
+    
+    // 从堆中提取结果并按相似度从高到低排序
+    std::vector<std::pair<std::uint64_t, std::string>> result;
+    std::vector<SimKVTuple> temp;
+    
+    // 从堆中提取所有元素
+    while (!top_k.empty()) {
+        temp.push_back(top_k.top());
+        top_k.pop();
+    }
+    
+    // 按相似度降序排序
+    std::sort(temp.begin(), temp.end(), 
+        [](const SimKVTuple& a, const SimKVTuple& b) {
+            return std::get<0>(a) > std::get<0>(b);
+        });
+    
+    // 构建最终结果
+    for (const auto& item : temp) {
+        result.emplace_back(std::get<1>(item), std::get<2>(item));
+    }
+    
+    return result;
+}
+
