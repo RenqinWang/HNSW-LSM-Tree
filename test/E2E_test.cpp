@@ -9,6 +9,8 @@
 #include <string>
 #include <fstream>
 
+#include <chrono>
+
 
 std::vector<std::string> read_file(std::string filename) {
 	std::ifstream file(filename);
@@ -47,37 +49,87 @@ private:
     const uint64_t LARGE_TEST_MAX  = 1024 * 64;
 
 	void text_test(uint64_t max) {
+
+        using clock = std::chrono::high_resolution_clock;
+        using time_point = std::chrono::time_point<clock>;
+        using ms = std::chrono::milliseconds;
+
+        // 定义各阶段计时变量
+        double trimmed_read_time = 0;
+        double put_time = 0;
+        double get_time = 0;
+        double test_read_time = 0;
+        double knn_time = 0;
+        time_point t1;
+        time_point t2;
+
 		uint64_t i;
-		auto trimmed_text = read_file("./data/trimmed_text.txt");
-		max				  = std::min(max, (uint64_t)trimmed_text.size());
-		for (i = 0; i < max; ++i) {
-			store.put(i, trimmed_text[i]);
-		}
 
-		for (i = 0; i < max; ++i)
-			EXPECT(trimmed_text[i], store.get(i));
-		// phase();
+        //第一阶段：插入测试
+        
+        t1 = clock::now();
+        auto trimmed_text = read_file("./data/trimmed_text.txt");
+        max				  = std::min(max, (uint64_t)trimmed_text.size());
+        t2 = clock::now();
+        trimmed_read_time = std::chrono::duration<double>(t2 -t1).count();
 
-		// run the search_knn, and compare the result to ./data/test_text_ans.txt
-		auto test_text = read_file("./data/test_text.txt");
-		max			   = std::min(max, (uint64_t)test_text.size());
+        t1 = clock::now();
+        for (i = 0; i < max; ++i) {
+            store.put(i, trimmed_text[i]);
+        }
+        t2 = clock::now();
+        put_time = std::chrono::duration<double>(t2 -t1).count();
 
-		std::vector<std::string> ans;
+        t1 = clock::now();
+        for (i = 0; i < max; ++i)
+            EXPECT(trimmed_text[i], store.get(i));
+        t2 = clock::now();
+        get_time = std::chrono::duration<double>(t2 -t1).count();
+        // phase();
+        
+
+        //第二阶段 knn测试
+        
+        // run the search_knn, and compare the result to ./data/test_text_ans.txt
+        t1 = clock::now();
+        auto test_text = read_file("./data/test_text.txt");
+        max			   = std::min(max, (uint64_t)test_text.size());
+        t2 = clock::now();
+        test_read_time = std::chrono::duration<double>(t2 -t1).count();
+
+        std::vector<std::string> ans;
         ans = read_file("./data/test_text_ans.txt");
+
         phase();
-		int idx = 0, k = 3;
-		for (i = 0; i < max; ++i) {
-			auto res = store.search_knn(test_text[i], k);
-			for (auto j : res) {
+
+        t1 = clock::now();
+        int idx = 0, k = 3;
+        for (i = 0; i < max; ++i) {
+            auto res = store.search_knn(test_text[i], k);
+            for (auto j : res) {
                 if(store.get(j.first) != j.second) {
                     std::cerr << "TEST Error @" << __FILE__ << ":" << __LINE__;
                     std::cerr << ", expected " << ans[idx];
                     std::cerr << ", got " << j.second << std::endl;
                 }
-				EXPECT(ans[idx], j.second);
-				idx++;
-			}
-		}
+                EXPECT(ans[idx], j.second);
+                idx++;
+            }
+        }
+        t2 = clock::now();
+        knn_time = std::chrono::duration<double>(t2 -t1).count();
+
+        // 打印计时结果 ----------------------------------------
+        std::cout << "\n[Time Analysis]\n";
+        std::cout << "1. Read trimmed_text:  " << trimmed_read_time << "s\n";
+        std::cout << "2. Put operations:     " << put_time << "s\n";
+        std::cout << "3. Get operations:     " << get_time << "s\n";
+        std::cout << "4. Read test_text:     " << test_read_time << "s\n";
+        std::cout << "5. KNN search:         " << knn_time << "s\n";
+        std::cout << "Total measured time:   " 
+                << trimmed_read_time + put_time + get_time + test_read_time + knn_time 
+                << "s\n\n";
+
 		auto phase_with_tolerance = [this](double tolerance = 0.03) {
 			// Report
 			std::cout << "  Phase " << (nr_phases + 1) << ": ";
