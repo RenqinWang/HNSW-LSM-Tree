@@ -17,20 +17,20 @@
 static const std::string DEL = "~DELETED~";
 const uint32_t MAXSIZE       = 2 * 1024 * 1024;
 
-struct poi {
-    int sstableId; // vector中第几个sstable
-    int pos;       // 该sstable的第几个key-offset
-    uint64_t time;
-    Index index;
-};
+// struct poi {
+//     int sstableId; // vector中第几个sstable
+//     int pos;       // 该sstable的第几个key-offset
+//     uint64_t time;
+//     Index index;
+// };
 
-struct cmpPoi {
-    bool operator()(const poi &a, const poi &b) {
-        if (a.index.key == b.index.key)
-            return a.time < b.time;
-        return a.index.key > b.index.key;
-    }
-};
+// struct cmpPoi {
+//     bool operator()(const poi &a, const poi &b) {
+//         if (a.index.key == b.index.key)
+//             return a.time < b.time;
+//         return a.index.key > b.index.key;
+//     }
+// };
 
 std::vector<std::pair<uint64_t, std::string>> mergeSort( std::vector<std::pair<uint64_t, std::string>> &left, 
                 std::vector<std::pair<uint64_t, std::string>> &right) {
@@ -67,31 +67,7 @@ std::vector<std::pair<uint64_t, std::string>> mergeSort( std::vector<std::pair<u
     return ret; 
 }
 
-const double cal(const std::vector<float>& a, const std::vector<float>& b) {
-    if (a.size() != b.size()) {
-        return 0;
-    }
-    
-    int n = a.size();
-    double dot_product = 0.0;
-    double norm_a = 0.0;
-    double norm_b = 0.0;
-    for (int i = 0; i < n; i++) {
-        dot_product += a[i] * b[i];
-        norm_a += a[i] * a[i];
-        norm_b += b[i] * b[i];
-    }
-    
-    norm_a = sqrt(norm_a);
-    norm_b = sqrt(norm_b);
-    
-    // 计算余弦相似度
-    // if (norm_a == 0.0 || norm_b == 0.0) {
-    //     return 0.0; // 处理零向量情况
-    // }
-    
-    return dot_product / (norm_a * norm_b);
-}
+
 
 KVStore::KVStore(const std::string &dir) :
     KVStoreAPI(dir) // read from sstables
@@ -134,7 +110,10 @@ KVStore::~KVStore()
  */
 void KVStore::put(uint64_t key, const std::string &val) {
 
+    // 插入naive数组
     vectors[key] = embedding_single(val);
+    //插入小世界
+    map.insert(vectors[key], key);
 
     uint32_t nxtsize = s->getBytes();
     std::string res  = s->search(key);
@@ -217,6 +196,7 @@ std::string KVStore::get(uint64_t key) //
 bool KVStore::del(uint64_t key) {
 
     vectors.erase(key);
+    // 是否暂时不需要在小世界中删除
 
     std::string res = get(key);
     if (!res.length())
@@ -631,5 +611,20 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::stri
     }
     
     return result;
+}
+
+
+ 
+std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std::string query, int k) {
+    // map 返回下标
+    std::vector<std::uint64_t> index = map.search(embedding_single(query), k);
+    std::vector<std::pair<std::uint64_t, std::string>> ret;
+    for (std::uint64_t i: index) {
+        std::pair<std::uint64_t, std::string> tmp;
+        tmp.first = i;
+        tmp.second = get(i);
+        ret.emplace_back(tmp);
+    }
+    return ret;
 }
 

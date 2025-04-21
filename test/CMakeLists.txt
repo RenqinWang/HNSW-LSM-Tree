@@ -9,6 +9,7 @@ add_executable(E2E_test
     ${PARENT_DIR}/sstable.cpp
     ${PARENT_DIR}/bloom.cpp
     ${PARENT_DIR}/sstablehead.cpp
+    ${PARENT_DIR}/mymap.cc
 )
 
 # 设置包含目录

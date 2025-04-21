@@ -1,0 +1,68 @@
+#ifndef LSM_MAP
+#define LSM_MAP
+
+#include <set>
+#include <vector>
+#include <cstdlib>
+#include <ctime>
+#include <cmath>
+#include <cstdint>
+
+const int efConstruction = 30; // 可以根据需要调整
+const int max_connection = 6; // 每个节点的最大连接数，可以根据需要调整
+const int M_max = 8;
+const int m_L = 6;
+
+inline double cal(const std::vector<float>& a, const std::vector<float>& b) {
+    if (a.size() != b.size()) {
+        return 0;
+    }
+    
+    int n = a.size();
+    double dot_product = 0.0;
+    double norm_a = 0.0;
+    double norm_b = 0.0;
+    for (int i = 0; i < n; i++) {
+        dot_product += a[i] * b[i];
+        norm_a += a[i] * a[i];
+        norm_b += b[i] * b[i];
+    }
+    
+    norm_a = sqrt(norm_a);
+    norm_b = sqrt(norm_b);
+    
+    return dot_product / (norm_a * norm_b);
+}
+
+struct Node
+{
+    std::vector<Node*> neighbours;
+    Node* lowerLevel;
+    Node* higherLevel;
+    std::uint64_t index;
+    std::vector<float> vec;
+    Node(std::uint64_t i, std::vector<float> vec, Node* high)
+        : neighbours({}), lowerLevel(nullptr), higherLevel(high), 
+        index(i), vec(vec) {}
+    
+    Node* get_nearest_neighbor(std::vector<float> &vec);
+};
+
+class Map
+{
+public:
+    Map() {
+        srand((unsigned)time(nullptr));
+        crtLevel = -1;
+    }
+    std::vector<std::vector<Node*>> layers;
+    int crtLevel;
+    void insert(std::vector<float> &vec, std::uint64_t index);
+    std::vector<std::uint64_t> search(std::vector<float> query, int k);
+private:
+    double my_rand();
+    std::vector<Node*> BFS_search(Node* nearestNode, std::vector<float> &vec, int k = max_connection);
+    
+};
+
+#endif

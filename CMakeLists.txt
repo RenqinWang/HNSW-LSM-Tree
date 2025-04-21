@@ -19,6 +19,7 @@ set(COMMON_SOURCES
         sstable.cpp
         bloom.cpp
         sstablehead.cpp
+        mymap.cc
 )
 
 # 公共头文件
@@ -32,6 +33,7 @@ set(COMMON_HEADERS
         utils.h
         test.h
         sstablehead.h
+        mymap.h
 )
 
 # 添加可执行文件

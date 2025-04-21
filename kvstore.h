@@ -11,6 +11,9 @@
 #include <map>
 #include <set>
 
+#include "mymap.h"
+
+
 class KVStore : public KVStoreAPI {
     // You can add your implementation here
 private:
@@ -22,6 +25,8 @@ private:
     int totalLevel = -1; // 层数
 
     std::map<uint64_t, std::vector<float>> vectors;
+
+    Map map;
 
 public:
     KVStore(const std::string &dir);
@@ -46,4 +51,6 @@ public:
     std::string fetchString(std::string file, int startOffset, uint32_t len);
 
     std::vector<std::pair<std::uint64_t, std::string>> search_knn(std::string query, int k);
+
+    std::vector<std::pair<std::uint64_t, std::string>> search_knn_hnsw(std::string query, int k);
 };
