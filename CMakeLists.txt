@@ -34,6 +34,7 @@ set(COMMON_HEADERS
         test.h
         sstablehead.h
         mymap.h
+        mytimer.h
 )
 
 # 添加可执行文件

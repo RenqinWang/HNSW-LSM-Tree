@@ -10,8 +10,8 @@
 
 const int efConstruction = 30; // 可以根据需要调整
 const int max_connection = 10; // 每个节点的最大连接数，可以根据需要调整
-const int M_max = 15;
-const int m_L = 6;
+const int M_max = 12;
+const int m_L = 2;
 
 inline double cal(const std::vector<float>& a, const std::vector<float>& b, bool reverse = false) {
     if (a.size() != b.size()) {

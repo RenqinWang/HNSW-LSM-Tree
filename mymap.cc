@@ -85,7 +85,8 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
             node->neighbours.push_back(n);
             
             // 如果插入邻居数大于M_max
-            if (n->neighbours.size() >= M_max) {
+            n->neighbours.push_back(node);
+            if (n->neighbours.size() > M_max) {
                 // 删除最远邻居
                 double distance = 0;
                 int farest_neighbour = 0;
@@ -98,7 +99,7 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
                 }
                 n->neighbours.erase(n->neighbours.begin() + farest_neighbour);
             }
-            n->neighbours.push_back(node);
+            
         }
 
         layers[level].push_back(node);

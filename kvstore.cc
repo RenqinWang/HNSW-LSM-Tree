@@ -14,6 +14,8 @@
 #include <fstream>
 #include <cmath>
 
+#include <mytimer.h>
+
 static const std::string DEL = "~DELETED~";
 const uint32_t MAXSIZE       = 2 * 1024 * 1024;
 
@@ -549,13 +551,15 @@ std::string KVStore::fetchString(std::string file, int startOffset, uint32_t len
 }
 
 
-std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::string query, int k) {
+std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::string query, int k, double* t) {
     // 将查询字符串转换为嵌入向量
     std::vector<float> query_vector = embedding_single(query);
     if (query_vector.empty() || k <= 0) {
         return {}; // 如果无法生成查询向量或k无效，返回空结果
     }
     
+    time_point t1 = myclock::now();
+
     // 使用小顶堆来维护top-k结果，空间复杂度为O(k)
     // 元组结构：<相似度, 键, 值>
     using SimKVTuple = std::tuple<double, uint64_t, std::string>;
@@ -609,15 +613,23 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::stri
     for (const auto& item : temp) {
         result.emplace_back(std::get<1>(item), std::get<2>(item));
     }
+
+    time_point t2 = myclock::now();
+    if (t) {
+        (*t) += std::chrono::duration<double>(t2 -t1).count();
+    }
     
     return result;
 }
 
 
  
-std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std::string query, int k) {
+std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std::string query, int k, double* t) {
     // 将查询转换为向量
     std::vector<float> query_vector = embedding_single(query);
+
+    // 测试时间
+    time_point t1 = myclock::now();
     
     // 使用map.search获取相似向量的索引
     std::vector<std::uint64_t> indices = map.search(query_vector, k);
@@ -632,6 +644,10 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std:
         }
     }
     
+    time_point t2 = myclock::now();
+    if (t) {
+        (*t) += std::chrono::duration<double>(t2 -t1).count();
+    }
     return results;
 }
 
