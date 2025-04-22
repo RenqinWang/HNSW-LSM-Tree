@@ -616,15 +616,22 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::stri
 
  
 std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std::string query, int k) {
-    // map 返回下标
-    std::vector<std::uint64_t> index = map.search(embedding_single(query), k);
-    std::vector<std::pair<std::uint64_t, std::string>> ret;
-    for (std::uint64_t i: index) {
-        std::pair<std::uint64_t, std::string> tmp;
-        tmp.first = i;
-        tmp.second = get(i);
-        ret.emplace_back(tmp);
+    // 将查询转换为向量
+    std::vector<float> query_vector = embedding_single(query);
+    
+    // 使用map.search获取相似向量的索引
+    std::vector<std::uint64_t> indices = map.search(query_vector, k);
+    
+    // 构建结果集
+    std::vector<std::pair<std::uint64_t, std::string>> results;
+    for (std::uint64_t idx : indices) {
+        std::string value = get(idx);
+        // 只添加有效值（非空且非删除标记）
+        if (!value.empty() && value != DEL) {
+            results.emplace_back(idx, value);
+        }
     }
-    return ret;
+    
+    return results;
 }
 

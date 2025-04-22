@@ -9,11 +9,11 @@
 #include <cstdint>
 
 const int efConstruction = 30; // 可以根据需要调整
-const int max_connection = 6; // 每个节点的最大连接数，可以根据需要调整
-const int M_max = 8;
+const int max_connection = 10; // 每个节点的最大连接数，可以根据需要调整
+const int M_max = 15;
 const int m_L = 6;
 
-inline double cal(const std::vector<float>& a, const std::vector<float>& b) {
+inline double cal(const std::vector<float>& a, const std::vector<float>& b, bool reverse = false) {
     if (a.size() != b.size()) {
         return 0;
     }
@@ -30,8 +30,12 @@ inline double cal(const std::vector<float>& a, const std::vector<float>& b) {
     
     norm_a = sqrt(norm_a);
     norm_b = sqrt(norm_b);
+    if (reverse) {
+        return 1 - (dot_product / (norm_a * norm_b));
+    } else {
+        return dot_product / (norm_a * norm_b);
+    }
     
-    return dot_product / (norm_a * norm_b);
 }
 
 struct Node
@@ -54,6 +58,13 @@ public:
     Map() {
         srand((unsigned)time(nullptr));
         crtLevel = -1;
+    }
+    ~Map() {
+        for (std::vector<Node*> layer: layers) {
+            for (Node* n: layer) {
+                delete n;
+            }
+        }
     }
     std::vector<std::vector<Node*>> layers;
     int crtLevel;

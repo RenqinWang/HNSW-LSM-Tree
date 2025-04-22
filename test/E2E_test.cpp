@@ -105,7 +105,7 @@ private:
         t1 = clock::now();
         int idx = 0, k = 3;
         for (i = 0; i < max; ++i) {
-            //auto res = store.search_knn(test_text[i], k);
+            //auto res1 = store.search_knn(test_text[i], k);
             auto res = store.search_knn_hnsw(test_text[i], k);
             for (auto j : res) {
                 if(store.get(j.first) != j.second) {

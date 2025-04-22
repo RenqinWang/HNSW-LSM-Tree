@@ -5,10 +5,10 @@
 #include <unordered_set>
 #include <algorithm>
 
-// 用于优先队列的比较器，按距离从小到大排序
+
 struct CompareByDistance {
     bool operator()(const std::pair<Node*, double>& a, const std::pair<Node*, double>& b) {
-        return a.second > b.second; // 小顶堆，距离越小越优先
+        return a.second > b.second; // xiaodingdui
     }
 };
 
@@ -33,12 +33,16 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
         if (node->higherLevel != nullptr) {
             node->higherLevel->lowerLevel = node;
         }
-        tmp.push_back(node); // 使用push_back存储Node*
+        tmp.push_back(node);
         layers[level] = tmp;
         level--;
     }
 
     /* 处理已有层情况 */
+    if (crtLevel < 0) {
+        crtLevel = layers.size() - 1;
+        return;
+    }
     Node* nearestNode = layers[crtLevel][0];
 
     /* 在最顶层到插入层之间：寻找最近点*/
@@ -56,7 +60,7 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
             node->higherLevel->lowerLevel = node;
         }
 
-        // BFS寻找最近M个点，确保nearestNode不为NULL
+        // 确保nearestNode不为NULL
         if (nearestNode == nullptr) {
             // 如果没有最近节点，就使用当前层的第一个节点
             if (!layers[level].empty()) {
@@ -71,7 +75,6 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
 
         std::vector<Node*> nodes = BFS_search(nearestNode, vec);
     
-        //TODO
         if (nodes.empty()) {
             return;
         }
@@ -87,7 +90,7 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
                 double distance = 0;
                 int farest_neighbour = 0;
                 for (int i = 0; i < n->neighbours.size(); i++) {
-                    double curr_dist = cal(n->neighbours[i]->vec, n->vec);
+                    double curr_dist = cal(n->neighbours[i]->vec, n->vec, true);
                     if (curr_dist > distance) {
                         distance = curr_dist;
                         farest_neighbour = i;
@@ -98,7 +101,8 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
             n->neighbours.push_back(node);
         }
 
-        layers[level].emplace_back(node);
+        layers[level].push_back(node);
+        level --;
     }
     
     crtLevel = layers.size() - 1; // 更新当前最高层
@@ -111,9 +115,9 @@ double Map::my_rand() {
 Node* Node::get_nearest_neighbor(std::vector<float> &vec) {
     //使用贪心方法实现
     Node* ret = this;
-    double val = cal(ret->vec, vec);
+    double val = cal(ret->vec, vec, true);
     for (Node* nbs: neighbours) {
-        double curr_val = cal(nbs->vec, vec);
+        double curr_val = cal(nbs->vec, vec, true);
         if (val > curr_val) {
             ret = nbs;
             val = curr_val;
@@ -153,11 +157,12 @@ std::vector<Node*> Map::BFS_search(Node* nearestNode, std::vector<float> &vec, i
                         CompareByDistance> results; // 结果节点集合
 
     int tolerance = 0; //采取不删去results中的值 而是扩容
+    double longestDist = 0;
     
     std::unordered_set<Node*> visited; // 已访问节点集合
     
     // 初始化，将nearestNode加入候选集合
-    double dist = cal(nearestNode->vec, vec);
+    double dist = cal(nearestNode->vec, vec, true);
     candidates.push({nearestNode, dist});
     results.push({nearestNode, dist});
     visited.insert(nearestNode);
@@ -168,7 +173,7 @@ std::vector<Node*> Map::BFS_search(Node* nearestNode, std::vector<float> &vec, i
         candidates.pop();
         
         // 如果results已满且当前节点距离大于results中最远距离，结束搜索
-        if (results.size() >= (efConstruction + tolerance) && current.second > results.top().second) {
+        if (results.size() >= (efConstruction + tolerance) && current.second > longestDist) {
             break;
         }
         
@@ -177,12 +182,15 @@ std::vector<Node*> Map::BFS_search(Node* nearestNode, std::vector<float> &vec, i
             if (visited.find(neighbor) == visited.end()) {
                 visited.insert(neighbor);
                 
-                double neighborDist = cal(neighbor->vec, vec);
+                double neighborDist = cal(neighbor->vec, vec, true);
                 
                 // 如果results未满或者neighborDist小于results中最远距离
-                if (results.size() < efConstruction || neighborDist < results.top().second) {
+                if (results.size() < efConstruction || neighborDist < longestDist) {
                     candidates.push({neighbor, neighborDist});
                     results.push({neighbor, neighborDist});
+                    if (neighborDist > longestDist) {
+                        longestDist = neighborDist;
+                    }
                     
                     // 如果results已满，移除最远的节点
                     if (results.size() > efConstruction + tolerance) {
