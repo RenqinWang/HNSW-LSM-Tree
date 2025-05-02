@@ -7,13 +7,18 @@
 #include <ctime>
 #include <cmath>
 #include <cstdint>
+#include <random>
 
-const int efConstruction = 30; // 可以根据需要调整
+const int efConstruction = 40; // 可以根据需要调整
 const int max_connection = 10; // 每个节点的最大连接数，可以根据需要调整
-const int M_max = 12;
-const int m_L = 2;
+const int M_max = 15;
+const int m_L = 6;
+
+extern int cal_times;
+
 
 inline double cal(const std::vector<float>& a, const std::vector<float>& b, bool reverse = false) {
+    cal_times++;
     if (a.size() != b.size()) {
         return 0;
     }
@@ -49,7 +54,8 @@ struct Node
         : neighbours({}), lowerLevel(nullptr), higherLevel(high), 
         index(i), vec(vec) {}
     
-    Node* get_nearest_neighbor(std::vector<float> &vec);
+    Node* find_nearest_neighbour(std::vector<float> &vec, int level = 1);
+    Node* find_whole_level(std::vector<float> &vec);
 };
 
 class Map
@@ -71,9 +77,9 @@ public:
     void insert(std::vector<float> &vec, std::uint64_t index);
     std::vector<std::uint64_t> search(std::vector<float> query, int k);
 private:
-    double my_rand();
+    int my_rand();
     std::vector<Node*> BFS_search(Node* nearestNode, std::vector<float> &vec, int k = max_connection);
     
 };
 
-#endif
+#endif 

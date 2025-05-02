@@ -12,6 +12,7 @@
 #include <chrono>
 #include <mytimer.h>
 
+extern int timesssss;
 
 std::vector<std::string> read_file(std::string filename) {
 	std::ifstream file(filename);
@@ -93,8 +94,8 @@ private:
         t1 = myclock::now();
         int idx = 0, k = 3;
         for (i = 0; i < max; ++i) {
-            //auto res1 = store.search_knn(test_text[i], k);
-            auto res = store.search_knn_hnsw(test_text[i], k, &knn_hnsw_time_without_ebd);
+            auto res = store.search_knn(test_text[i], k, &knn_time_without_ebd);
+            
             for (auto j : res) {
                 if(store.get(j.first) != j.second) {
                     std::cerr << "TEST Error @" << __FILE__ << ":" << __LINE__;
@@ -107,7 +108,7 @@ private:
             }
         }
         t2 = myclock::now();
-        knn_hnsw_time = std::chrono::duration<double>(t2 -t1).count();
+        knn_time = std::chrono::duration<double>(t2 -t1).count();
 
         
 
@@ -137,15 +138,13 @@ private:
 			nr_passed_tests = 0;
 		};
 		
-        //phase_with_tolerance(0.15);
 
-        // phase3
+        // phase2
 
         t1 = myclock::now();
         idx = 0, k = 3;
         for (i = 0; i < max; ++i) {
-            //auto res1 = store.search_knn(test_text[i], k);
-            auto res = store.search_knn(test_text[i], k, &knn_time_without_ebd);
+            auto res = store.search_knn_hnsw(test_text[i], k, &knn_hnsw_time_without_ebd);
             for (auto j : res) {
                 if(store.get(j.first) != j.second) {
                     std::cerr << "TEST Error @" << __FILE__ << ":" << __LINE__;
@@ -157,24 +156,21 @@ private:
             }
         }
         t2 = myclock::now();
-        knn_time = std::chrono::duration<double>(t2 -t1).count();
+        knn_hnsw_time = std::chrono::duration<double>(t2 -t1).count();
         phase_with_tolerance(0.15);
 
 
         // 完善的时间分析输出
-        std::cout << "\n[Time Analysis]\n";
-        std::cout << "1. Put operations:     " << put_time << "s\n";
-        std::cout << "2. Get operations:     " << get_time << "s\n";
-        std::cout << "3. KNN search:         " << knn_time << "s\n";
-        std::cout << "   - without embedding: " << knn_time_without_ebd << "s (" 
-                  << (knn_time_without_ebd/knn_time*100) << "% of total)\n";
-        std::cout << "   - embedding only:    " << (knn_time - knn_time_without_ebd) << "s (" 
-                  << ((knn_time - knn_time_without_ebd)/knn_time*100) << "% of total)\n";
-        std::cout << "4. KNN HNSW search:    " << knn_hnsw_time << "s\n";
-        std::cout << "   - without embedding: " << knn_hnsw_time_without_ebd << "s (" 
-                  << (knn_hnsw_time_without_ebd/knn_hnsw_time*100) << "% of total)\n";
-        std::cout << "   - embedding only:    " << (knn_hnsw_time - knn_hnsw_time_without_ebd) << "s (" 
-                  << ((knn_hnsw_time - knn_hnsw_time_without_ebd)/knn_hnsw_time*100) << "% of total)\n";
+        std::cout << "\n[参数设置]\n";
+        std::cout << "M_max = " << M_max << "\nefConstruction = " << efConstruction
+                  << "\nm_L = " << m_L << "\nM = " << max_connection << std::endl;
+        
+        std::cout << "[性能与准确率分析]\n";
+        std::cout << "KNN search (不含embedding): " << knn_time_without_ebd << "s\n";
+        std::cout << "KNN HNSW search (不含embedding): " << knn_hnsw_time_without_ebd << "s\n";
+        if (knn_time_without_ebd > 1e-8) {
+            std::cout << "HNSW加速后时间变为原来的: " << (knn_hnsw_time_without_ebd / knn_time_without_ebd) << std::endl;
+        }
         
 	}
 

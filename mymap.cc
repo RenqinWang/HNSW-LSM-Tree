@@ -5,6 +5,7 @@
 #include <unordered_set>
 #include <algorithm>
 
+int cal_times = 0;
 
 struct CompareByDistance {
     bool operator()(const std::pair<Node*, double>& a, const std::pair<Node*, double>& b) {
@@ -13,13 +14,10 @@ struct CompareByDistance {
 };
 
 void Map::insert(std::vector<float> &vec, std::uint64_t index) {
-    int level = 0;
+    
     /* 确定最高层位置 */
-    while (m_L * my_rand() < m_L - 1)
-    // my_rand() < (1.0 - 1.0 / static_cast<double>(m_L))
-    {
-        level++;
-    }
+    int level =  my_rand();
+    level = (level > 8) ? 8 : level;
 
     /* 处理超出当前已有层的部分 */
     Node* node = nullptr;
@@ -47,7 +45,7 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
 
     /* 在最顶层到插入层之间：寻找最近点*/
     for (int l = crtLevel; l > level; l--) {
-        nearestNode = nearestNode->get_nearest_neighbor(vec);
+        nearestNode = nearestNode->find_nearest_neighbour(vec);
         if (nearestNode->lowerLevel != nullptr) {
             nearestNode = nearestNode->lowerLevel;
         }
@@ -76,7 +74,7 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
         std::vector<Node*> nodes = BFS_search(nearestNode, vec);
     
         if (nodes.empty()) {
-            return;
+            continue;
         }
         nearestNode = nodes[0]->lowerLevel;
         
@@ -87,7 +85,6 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
             // 如果插入邻居数大于M_max
             n->neighbours.push_back(node);
             if (n->neighbours.size() > M_max) {
-                // 删除最远邻居
                 double distance = 0;
                 int farest_neighbour = 0;
                 for (int i = 0; i < n->neighbours.size(); i++) {
@@ -109,36 +106,96 @@ void Map::insert(std::vector<float> &vec, std::uint64_t index) {
     crtLevel = layers.size() - 1; // 更新当前最高层
 }
 
-double Map::my_rand() {
-    return static_cast<double>(rand()) / RAND_MAX;
+int Map::my_rand() {
+    static const double inv_ln2 = 1.0 / log(2.0);
+    static const int level_cache_size = 1024;
+    static int level_cache[level_cache_size];
+    static int cache_ptr = 0;
+    static bool cache_initialized = false;
+    
+    // 初始化缓存
+    if (!cache_initialized) {
+        std::random_device rd;
+        std::mt19937 gen(rd());
+        std::geometric_distribution<int> dist(1.0 / m_L);
+        for (int i = 0; i < level_cache_size; i++) {
+            level_cache[i] = dist(gen);
+        }
+        cache_initialized = true;
+    }
+    
+    // 从缓存获取层级
+    int level = level_cache[cache_ptr];
+    cache_ptr = (cache_ptr + 1) % level_cache_size;
+    
+    return level;
 }
 
-Node* Node::get_nearest_neighbor(std::vector<float> &vec) {
-    //使用贪心方法实现
-    Node* ret = this;
-    double val = cal(ret->vec, vec, true);
-    for (Node* nbs: neighbours) {
-        double curr_val = cal(nbs->vec, vec, true);
-        if (val > curr_val) {
-            ret = nbs;
-            val = curr_val;
+Node* Node::find_nearest_neighbour(std::vector<float> &vec, int level) {
+    // 迭代实现，避免栈溢出
+    Node* current = this;
+    Node* best = this;
+    double best_dist = cal(current->vec, vec, true);
+    
+    // 维护visited 防止重复计算
+    std::unordered_set<std::uint64_t> visited;
+    visited.insert(current->index);
+
+    // 循环level层，从而重复利用visited
+    for (int i = level; i > 0; i--) {
+        bool improved = true;
+        // 只要找到更好的节点就继续搜索
+        while (improved) {
+            improved = false;
+            
+            // 查找当前节点的所有邻居中距离最近的
+            for (Node* neighbor : current->neighbours) {
+                if (visited.find(neighbor->index) != visited.end()) {
+                    continue;
+                }
+                // 立即标记为已访问，防止重复处理
+                visited.insert(neighbor->index);
+                
+                double curr_dist = cal(neighbor->vec, vec, true);
+                
+                // 更新最佳节点
+                if (curr_dist < best_dist) {
+                    best = neighbor;
+                    best_dist = curr_dist;
+                    improved = true;
+                }
+            }
+            
+            // 如果找到更好的节点，从该节点继续搜索
+            if (improved) {
+                current = best;
+            }
+        }
+
+        if (i != 1 && current->lowerLevel != nullptr) {
+            current = current->lowerLevel;
         }
     }
-
-    if (ret == this) {
-        return this;
-    } else {
-        return ret->get_nearest_neighbor(vec);
-    }
+    
+    return best;
 }
 
 std::vector<std::uint64_t> Map::search(std::vector<float> query, int k) {
     Node* nearestNode = layers[crtLevel][0];
-    for (int i = crtLevel; i > 0; i--) {
-        nearestNode = nearestNode->get_nearest_neighbor(query)->lowerLevel;
-    }
-    // 最后一层
+    // // 1
+    // nearestNode = nearestNode->find_nearest_neighbour(query, crtLevel );
+
+    // // 2
+    // for (int i = crtLevel; i > 0; i--) {
+    //     nearestNode = nearestNode->find_nearest_neighbour(query)->lowerLevel;
+    // }
+    // //最后一层
+    // nearestNode = nearestNode->find_nearest_neighbour(query);
+
+    // 3
+    nearestNode = nearestNode->find_whole_level(query);
     std::vector<Node*> top_k = BFS_search(nearestNode, query, k);
+
     std::vector<std::uint64_t> ret;
     for (Node* tmp : top_k) {
         ret.push_back(tmp->index);
@@ -158,12 +215,12 @@ std::vector<Node*> Map::BFS_search(Node* nearestNode, std::vector<float> &vec, i
                         CompareByDistance> results; // 结果节点集合
 
     int tolerance = 0; //采取不删去results中的值 而是扩容
-    double longestDist = 0;
     
     std::unordered_set<Node*> visited; // 已访问节点集合
     
     // 初始化，将nearestNode加入候选集合
     double dist = cal(nearestNode->vec, vec, true);
+    double longestDist = dist;
     candidates.push({nearestNode, dist});
     results.push({nearestNode, dist});
     visited.insert(nearestNode);
@@ -190,7 +247,8 @@ std::vector<Node*> Map::BFS_search(Node* nearestNode, std::vector<float> &vec, i
                     candidates.push({neighbor, neighborDist});
                     results.push({neighbor, neighborDist});
                     if (neighborDist > longestDist) {
-                        longestDist = neighborDist;
+                        longestDist = (dist + neighborDist) / 2;
+                        //longestDist = neighborDist;
                     }
                     
                     // 如果results已满，移除最远的节点
@@ -208,4 +266,53 @@ std::vector<Node*> Map::BFS_search(Node* nearestNode, std::vector<float> &vec, i
         results.pop();
     }
     return top_k;
+}
+
+
+Node* Node::find_whole_level(std::vector<float> &vec) {
+    // 迭代实现，避免栈溢出
+    Node* current = this;
+    Node* best = this;
+    double best_dist = cal(current->vec, vec, true);
+    
+    // 维护visited 防止重复计算
+    std::unordered_set<std::uint64_t> visited;
+    visited.insert(current->index);
+
+    while (current != nullptr) {
+        bool improved = true;
+        best = current;
+        // 只要找到更好的节点就继续搜索
+        while (improved) {
+            improved = false;
+            
+            
+            // 查找当前节点的所有邻居中距离最近的
+            for (Node* neighbor : current->neighbours) {
+                if (visited.find(neighbor->index) != visited.end()) {
+                    continue;
+                }
+                // 立即标记为已访问，防止重复处理
+                visited.insert(neighbor->index);
+                
+                double curr_dist = cal(neighbor->vec, vec, true);
+                
+                // 更新最佳节点
+                if (curr_dist < best_dist) {
+                    best = neighbor;
+                    best_dist = curr_dist;
+                    improved = true;
+                }
+            }
+            
+            // 如果找到更好的节点，从该节点继续搜索
+            if (improved) {
+                current = best;
+            }
+        }
+
+        current = best->lowerLevel;
+    }
+    
+    return best;
 }

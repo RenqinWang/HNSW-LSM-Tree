@@ -633,6 +633,8 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std:
     
     // 使用map.search获取相似向量的索引
     std::vector<std::uint64_t> indices = map.search(query_vector, k);
+
+    time_point t2 = myclock::now();
     
     // 构建结果集
     std::vector<std::pair<std::uint64_t, std::string>> results;
@@ -644,7 +646,7 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std:
         }
     }
     
-    time_point t2 = myclock::now();
+    
     if (t) {
         (*t) += std::chrono::duration<double>(t2 -t1).count();
     }
