@@ -30,6 +30,18 @@ static inline bool dirExists(std::string path) {
 }
 
 /**
+ * Check whether file exists
+ * @param path file to be checked.
+ * @return true if file exists, false otherwise.
+ */
+static inline bool fileExists(std::string path) {
+    struct stat st;
+    int ret = stat(path.c_str(), &st);
+    // 确保文件存在且是普通文件（而不是目录或其他特殊文件）
+    return ret == 0 && (st.st_mode & S_IFREG);
+}
+
+/**
  * list all filename in a directory
  * @param path directory path.
  * @param ret all files name in directory.

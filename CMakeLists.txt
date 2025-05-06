@@ -19,7 +19,8 @@ set(COMMON_SOURCES
         sstable.cpp
         bloom.cpp
         sstablehead.cpp
-        mymap.cc
+        hnsw.cc
+        storage/svtable.cpp
 )
 
 # 公共头文件
@@ -33,21 +34,22 @@ set(COMMON_HEADERS
         utils.h
         test.h
         sstablehead.h
-        mymap.h
+        hnsw.h
         mytimer.h
+        storage/svtable.h
 )
 
-# 添加可执行文件
-add_executable(correctness correctness.cc ${COMMON_SOURCES} ${COMMON_HEADERS})
-add_executable(persistence persistence.cc ${COMMON_SOURCES} ${COMMON_HEADERS})
+# # 添加可执行文件
+# add_executable(correctness correctness.cc ${COMMON_SOURCES} ${COMMON_HEADERS})
+# add_executable(persistence persistence.cc ${COMMON_SOURCES} ${COMMON_HEADERS})
 
-# 设置包含目录
-target_include_directories(correctness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
-target_include_directories(persistence PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# # 设置包含目录
+# target_include_directories(correctness PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+# target_include_directories(persistence PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 
-# 链接embedding库和llama.cpp库
-target_link_libraries(correctness PRIVATE embedding llama)
-target_link_libraries(persistence PRIVATE embedding llama)
+# # 链接embedding库和llama.cpp库
+# target_link_libraries(correctness PRIVATE embedding llama)
+# target_link_libraries(persistence PRIVATE embedding llama)
 
 # 最后添加test子目录
 add_subdirectory(test)

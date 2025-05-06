@@ -5,14 +5,16 @@
 #include "sstable.h"
 #include "sstablehead.h"
 
-#include "../embedding/embedding.h"
+#include "embedding.h"
 #include <optional>
 
 #include <map>
 #include <set>
 
-#include "mymap.h"
+#include "hnsw.h"
 #include "mytimer.h"
+
+const int DIM = 768;
 
 
 class KVStore : public KVStoreAPI {
@@ -26,8 +28,12 @@ private:
     int totalLevel = -1; // 层数
 
     std::map<uint64_t, std::vector<float>> vectors;
+    
+    // 用于缓存需要持久化的key-vector对
+    std::map<uint64_t, std::vector<float>> vector_buffer;
+    
+    HNSW myHNSW;
 
-    Map map;
 
 public:
     KVStore(const std::string &dir);
@@ -54,4 +60,12 @@ public:
     std::vector<std::pair<std::uint64_t, std::string>> search_knn(std::string query, int k, double* t = nullptr);
 
     std::vector<std::pair<std::uint64_t, std::string>> search_knn_hnsw(std::string query, int k, double* t = nullptr);
+
+    void load_embedding_from_disk(const std::string &data_root);
+
+    void save_hnsw_index_to_disk(const std::string &hnsw_data_root);
+
+    void load_hnsw_index_from_disk(const std::string &hnsw_data_root);
+
+
 };

@@ -3,6 +3,7 @@
 #include "skiplist.h"
 #include "sstable.h"
 #include "utils.h"
+#include "storage/svtable.h"
 
 #include <algorithm>
 #include <cstdlib>
@@ -13,26 +14,14 @@
 #include <utility>
 #include <fstream>
 #include <cmath>
+#include <unordered_map>
 
 #include <mytimer.h>
 
 static const std::string DEL = "~DELETED~";
 const uint32_t MAXSIZE       = 2 * 1024 * 1024;
 
-// struct poi {
-//     int sstableId; // vector中第几个sstable
-//     int pos;       // 该sstable的第几个key-offset
-//     uint64_t time;
-//     Index index;
-// };
 
-// struct cmpPoi {
-//     bool operator()(const poi &a, const poi &b) {
-//         if (a.index.key == b.index.key)
-//             return a.time < b.time;
-//         return a.index.key > b.index.key;
-//     }
-// };
 
 std::vector<std::pair<uint64_t, std::string>> mergeSort( std::vector<std::pair<uint64_t, std::string>> &left, 
                 std::vector<std::pair<uint64_t, std::string>> &right) {
@@ -94,6 +83,10 @@ KVStore::KVStore(const std::string &dir) :
 
 KVStore::~KVStore()
 {
+    //持久化vec
+    SVTable sv;
+    sv.putFile(&vector_buffer);
+    //持久化kv
     sstable ss(s);
     if (!ss.getCnt())
         return; // empty sstable
@@ -111,11 +104,13 @@ KVStore::~KVStore()
  * No return values for simplicity.
  */
 void KVStore::put(uint64_t key, const std::string &val) {
-
     // 插入naive数组
     vectors[key] = embedding_single(val);
     //插入小世界
-    map.insert(vectors[key], key);
+    myHNSW.insert(vectors[key], key);
+
+    // 将向量添加到buffer中，稍后批量持久化
+    vector_buffer[key] = vectors[key];
 
     uint32_t nxtsize = s->getBytes();
     std::string res  = s->search(key);
@@ -127,6 +122,11 @@ void KVStore::put(uint64_t key, const std::string &val) {
     if (nxtsize + 10240 + 32 <= MAXSIZE)
         s->insert(key, val); // 小于等于（不超过） 2MB
     else {
+        // 持久化 vec
+        SVTable sv;
+        sv.putFile(&vector_buffer);
+
+        // 持久化 kv
         sstable ss(s);
         s->reset();
         std::string url  = ss.getFilename();
@@ -196,10 +196,19 @@ std::string KVStore::get(uint64_t key) //
  * Returns false iff the key is not found.
  */
 bool KVStore::del(uint64_t key) {
+    if (vectors.find(key) != vectors.end()) {
+        // 从HNSW删除，只保存ID而非向量
+        myHNSW.deleted_node_ids.insert(key);
+        // 从全局删除
+        vectors.erase(key);
+    }
 
-    vectors.erase(key);
-    // 是否暂时不需要在小世界中删除
-
+    // 同时从vector_buffer中删除
+    if (vector_buffer.erase(key) == 0) {
+        //标记删除
+        vector_buffer[key] = std::vector<float>(DIM, std::numeric_limits<float>::max());
+    }
+    
     std::string res = get(key);
     if (!res.length())
         return false; // not exist
@@ -212,22 +221,97 @@ bool KVStore::del(uint64_t key) {
  * including memtable and all sstables files.
  */
 void KVStore::reset() {
-
+    // 清理内存中的数据
     vectors.clear();
-
-    s->reset(); // 先清空memtable
+    vector_buffer.clear();
+    
+    // 重置HNSW结构
+    myHNSW = HNSW(); // 完全重新初始化HNSW结构
+    
+    // 清空memtable
+    s->reset();
+    
+    // 清理所有SSTable文件
     std::vector<std::string> files;
-    for (int level = 0; level <= totalLevel; ++level) { // 依层清空每一层的sstables
+    for (int level = 0; level <= totalLevel; ++level) {
         std::string path = std::string("./data/level-") + std::to_string(level);
-        int size         = utils::scanDir(path, files);
+        int size = utils::scanDir(path, files);
         for (int i = 0; i < size; ++i) {
             std::string file = path + "/" + files[i];
             utils::rmfile(file.data());
         }
+        files.clear(); // 清空文件列表以便重用
         utils::rmdir(path.data());
         sstableIndex[level].clear();
     }
     totalLevel = -1;
+    
+    // 清理向量和索引相关文件
+    utils::rmfile("./embedding_data/vectors.bin");
+    
+    // 清理HNSW索引文件
+    std::string hnsw_dir = "./embedding_data/hnsw";
+    if (utils::dirExists(hnsw_dir)) {
+        // 删除deleted_nodes.bin文件
+        std::string deleted_nodes_path = hnsw_dir + "/deleted_nodes.bin";
+        if (utils::fileExists(deleted_nodes_path)) {
+            utils::rmfile(deleted_nodes_path.c_str());
+        }
+        
+        // 删除全局头文件
+        std::string global_header_path = hnsw_dir + "/global_header.bin";
+        if (utils::fileExists(global_header_path)) {
+            utils::rmfile(global_header_path.c_str());
+        }
+        
+        // 删除nodes目录中的所有节点文件
+        std::string nodes_dir = hnsw_dir + "/nodes";
+        if (utils::dirExists(nodes_dir)) {
+            std::vector<std::string> node_dirs;
+            utils::scanDir(nodes_dir, node_dirs);
+            
+            for (const auto& node_dir_name : node_dirs) {
+                std::string node_dir = nodes_dir + "/" + node_dir_name;
+                
+                // 删除header文件
+                std::string header_path = node_dir + "/header.bin";
+                if (utils::fileExists(header_path)) {
+                    utils::rmfile(header_path.c_str());
+                }
+                
+                // 删除edges目录中的所有文件
+                std::string edges_dir = node_dir + "/edges";
+                if (utils::dirExists(edges_dir)) {
+                    std::vector<std::string> edge_files;
+                    utils::scanDir(edges_dir, edge_files);
+                    
+                    for (const auto& edge_file : edge_files) {
+                        utils::rmfile((edges_dir + "/" + edge_file).c_str());
+                    }
+                    
+                    utils::rmdir(edges_dir.c_str());
+                }
+                
+                utils::rmdir(node_dir.c_str());
+            }
+            
+            utils::rmdir(nodes_dir.c_str());
+        }
+        
+        utils::rmdir(hnsw_dir.c_str());
+    }
+    
+    // 确保embedding_data目录为空后也删除它
+    std::string embedding_dir = "./embedding_data";
+    if (utils::dirExists(embedding_dir)) {
+        files.clear();
+        int remaining_files = utils::scanDir(embedding_dir, files);
+        if (remaining_files == 0) {
+            utils::rmdir(embedding_dir.c_str());
+        }
+    }
+    
+    std::cout << "KVStore已完全重置，所有数据和索引文件已删除。" << std::endl;
 }
 
 /**
@@ -632,7 +716,7 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std:
     time_point t1 = myclock::now();
     
     // 使用map.search获取相似向量的索引
-    std::vector<std::uint64_t> indices = map.search(query_vector, k);
+    std::vector<std::uint64_t> indices = myHNSW.search(query_vector, k);
 
     time_point t2 = myclock::now();
     
@@ -653,3 +737,552 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std:
     return results;
 }
 
+void KVStore::load_embedding_from_disk(const std::string &data_root) {
+    std::string filename = data_root + "/vectors.bin";
+    
+    // 检查文件是否存在
+    if (!utils::fileExists(filename)) {
+        std::cerr << "嵌入向量文件不存在: " << filename << std::endl;
+        return;
+    }
+    
+    std::ifstream file(filename, std::ios::binary | std::ios::in);
+    if (!file) {
+        std::cerr << "无法打开嵌入向量文件: " << filename << std::endl;
+        return;
+    }
+    
+    // 1. 读取维度并校验
+    uint64_t dim;
+    file.read(reinterpret_cast<char*>(&dim), sizeof(dim));
+    if (!file.good()) {
+        std::cerr << "读取向量维度失败" << std::endl;
+        file.close();
+        return;
+    }
+    
+    if (dim != 768) {
+        std::cerr << "向量维度不匹配: 期望768, 实际" << dim << std::endl;
+        file.close();
+        return;
+    }
+    
+    // 获取文件大小，用于计算数据块数量
+    file.seekg(0, std::ios::end);
+    std::streampos fileSize = file.tellg();
+    file.seekg(0, std::ios::beg);
+    
+    // 计算数据块数和每个数据块的大小
+    uint64_t blockSize = 8 + 4 * dim; // key (8字节) + 向量 (dim * 4字节)
+    uint64_t headerSize = 8; // 维度信息 (8字节)
+    uint64_t numBlocks = ((uint64_t)(fileSize) - headerSize) / blockSize;
+    
+    if (numBlocks == 0) {
+        std::cerr << "文件中没有嵌入向量数据" << std::endl;
+        file.close();
+        return;
+    }
+    
+    // 创建临时缓存，用于检测重复key
+    std::set<uint64_t> processedKeys;
+    
+    // 分配向量缓冲区
+    std::vector<float> vec(dim);
+    
+    // 3. 从后向前读取每个数据块
+    for (uint64_t i = numBlocks; i > 0; --i) {
+        // 定位到第i个数据块
+        uint64_t blockOffset = headerSize + (i - 1) * blockSize;
+        file.seekg(blockOffset, std::ios::beg);
+        
+        // 读取key
+        uint64_t key;
+        file.read(reinterpret_cast<char*>(&key), sizeof(key));
+        
+        // 读取embedding vector
+        file.read(reinterpret_cast<char*>(vec.data()), dim * sizeof(float));
+        
+        if (!file.good()) {
+            std::cerr << "读取第" << i << "个数据块失败" << std::endl;
+            continue;
+        }
+        
+        // 4. & 6. 如果key已经处理过，则跳过（因为我们从后往前读，先读到的为最新）
+        if (processedKeys.find(key) != processedKeys.end()) {
+            continue;
+        }
+        
+        // 5. 检查向量是否被标记为删除
+        bool isDeleted = true;
+        for (uint64_t j = 0; j < dim; ++j) {
+            if (vec[j] != std::numeric_limits<float>::max()) {
+                isDeleted = false;
+                break;
+            }
+        }
+        
+        if (!isDeleted) {
+            // 将向量添加到内存中
+            vectors[key] = vec;
+            
+            // 插入小世界索引
+            // myHNSW.insert(vec, key);
+        }
+        
+        // 标记该key已处理
+        processedKeys.insert(key);
+    }
+    
+    file.close();
+    std::cout << "成功从磁盘加载了" << vectors.size() << "个嵌入向量" << std::endl;
+}
+
+void KVStore::save_hnsw_index_to_disk(const std::string &hnsw_data_root) {
+    // 确保根目录存在
+    if (!utils::dirExists(hnsw_data_root)) {
+        utils::mkdir(hnsw_data_root.c_str());
+    }
+    
+    // 创建nodes目录
+    std::string nodes_dir = hnsw_data_root + "/nodes";
+    if (!utils::dirExists(nodes_dir)) {
+        utils::mkdir(nodes_dir.c_str());
+    }
+    
+    // 1. 保存全局参数
+    std::string global_header_path = hnsw_data_root + "/global_header.bin";
+    std::ofstream global_header_file(global_header_path, std::ios::binary);
+    if (!global_header_file) {
+        std::cerr << "无法创建HNSW全局参数文件: " << global_header_path << std::endl;
+        return;
+    }
+    
+    // 定义全局参数结构
+    struct HNSWGlobalHeader {
+        uint32_t M;
+        uint32_t M_max;
+        uint32_t efConstruction;
+        uint32_t m_L;
+        uint32_t max_level;
+        uint32_t num_nodes;
+        uint32_t dim;
+        uint64_t next_id;  // 保存当前的next_id值，用于加载时继续递增
+    };
+    
+    // 填充全局参数
+    HNSWGlobalHeader header;
+    header.M = max_connection;
+    header.M_max = M_max;
+    header.efConstruction = efConstruction;
+    header.m_L = m_L;
+    header.max_level = myHNSW.crtLevel;
+    header.next_id = myHNSW.next_id;
+    
+    // 计算节点总数（底层节点数）
+    header.num_nodes = myHNSW.layers[0].size();
+    
+    // 获取向量维度
+    header.dim = vectors.empty() ? 768 : vectors.begin()->second.size();
+    
+    // 写入全局参数
+    global_header_file.write(reinterpret_cast<const char*>(&header), sizeof(header));
+    global_header_file.close();
+    
+    // 2. 保存已删除节点ID
+    std::string deleted_nodes_path = hnsw_data_root + "/deleted_nodes.bin";
+    std::ofstream deleted_nodes_file(deleted_nodes_path, std::ios::binary);
+    if (!deleted_nodes_file) {
+        std::cerr << "无法创建HNSW已删除节点文件: " << deleted_nodes_path << std::endl;
+        return;
+    }
+    
+    // 写入已删除节点的ID
+    for (const auto& id : myHNSW.deleted_node_ids) {
+        deleted_nodes_file.write(reinterpret_cast<const char*>(&id), sizeof(uint64_t));
+    }
+    deleted_nodes_file.close();
+    
+    // 3. 创建所有节点的映射关系（用于快速查找）
+    std::unordered_map<uint64_t, std::vector<Node*>> id_to_nodes;
+    
+    // 遍历所有层，收集具有相同ID的节点
+    for (int level = 0; level < myHNSW.layers.size(); level++) {
+        for (auto* node : myHNSW.layers[level]) {
+            id_to_nodes[node->id].push_back(node);
+        }
+    }
+    
+    // 4. 保存每个节点的数据
+    for (const auto& [id, nodes] : id_to_nodes) {
+        // 如果是已删除的节点，则跳过
+        if (myHNSW.deleted_node_ids.find(id) != myHNSW.deleted_node_ids.end()) {
+            continue;
+        }
+        
+        // 找到该ID对应的最底层节点
+        Node* base_node = nullptr;
+        for (auto* node : nodes) {
+            if (node->lowerLevel == nullptr) {
+                base_node = node;
+                break;
+            }
+        }
+        
+        if (!base_node) {
+            std::cerr << "错误：找不到ID " << id << " 的最底层节点" << std::endl;
+            continue;
+        }
+        
+        // 创建节点目录
+        std::string node_dir = nodes_dir + "/" + std::to_string(id);
+        if (!utils::dirExists(node_dir)) {
+            utils::mkdir(node_dir.c_str());
+        }
+        
+        // 创建edges目录
+        std::string edges_dir = node_dir + "/edges";
+        if (!utils::dirExists(edges_dir)) {
+            utils::mkdir(edges_dir.c_str());
+        }
+        
+        // 保存节点头信息
+        std::string header_path = node_dir + "/header.bin";
+        std::ofstream header_file(header_path, std::ios::binary);
+        if (!header_file) {
+            std::cerr << "无法创建节点头文件: " << header_path << std::endl;
+            continue;
+        }
+        
+        // 定义节点头信息结构
+        struct NodeHeader {
+            uint32_t max_level;
+            uint64_t key_of_embedding_vector;
+        };
+        
+        // 填充节点头信息
+        NodeHeader node_header;
+        
+        // 计算节点的最大层级
+        node_header.max_level = nodes.size() - 1;
+        
+        // 节点对应的向量key
+        node_header.key_of_embedding_vector = base_node->index;
+        
+        // 写入节点头信息
+        header_file.write(reinterpret_cast<const char*>(&node_header), sizeof(node_header));
+        header_file.close();
+        
+        // 5. 保存每层的邻接表
+        for (size_t level = 0; level < nodes.size(); level++) {
+            Node* level_node = nullptr;
+            
+            // 找到对应层级的节点
+            for (auto* node : nodes) {
+                int node_level = 0;
+                Node* temp = node;
+                while (temp->lowerLevel != nullptr) {
+                    node_level++;
+                    temp = temp->lowerLevel;
+                }
+                
+                if (node_level == level) {
+                    level_node = node;
+                    break;
+                }
+            }
+            
+            if (!level_node) {
+                std::cerr << "错误：找不到ID " << id << " 的第 " << level << " 层节点" << std::endl;
+                continue;
+            }
+            
+            std::string edge_file_path = edges_dir + "/" + std::to_string(level) + ".bin";
+            std::ofstream edge_file(edge_file_path, std::ios::binary);
+            if (!edge_file) {
+                std::cerr << "无法创建边文件: " << edge_file_path << std::endl;
+                continue;
+            }
+            
+            // 写入邻居数量
+            uint32_t num_edges = level_node->neighbours.size();
+            edge_file.write(reinterpret_cast<const char*>(&num_edges), sizeof(num_edges));
+            
+            // 写入每个邻居的ID
+            for (auto* neighbor : level_node->neighbours) {
+                // TODO change here
+                uint64_t neighbor_id = neighbor->id;
+                edge_file.write(reinterpret_cast<const char*>(&neighbor_id), sizeof(neighbor_id));
+            }
+            
+            edge_file.close();
+        }
+    }
+    
+    std::cout << "HNSW索引结构已成功保存到: " << hnsw_data_root << std::endl;
+    std::cout << "总节点数: " << header.num_nodes << ", 当前ID计数: " << header.next_id << std::endl;
+}
+
+void KVStore::load_hnsw_index_from_disk(const std::string &hnsw_data_root) {
+    // 检查根目录是否存在
+    if (!utils::dirExists(hnsw_data_root)) {
+        std::cerr << "HNSW索引目录不存在: " << hnsw_data_root << std::endl;
+        return;
+    }
+    
+    // 1. 读取全局参数
+    std::string global_header_path = hnsw_data_root + "/global_header.bin";
+    if (!utils::fileExists(global_header_path)) {
+        std::cerr << "HNSW全局参数文件不存在: " << global_header_path << std::endl;
+        return;
+    }
+    
+    std::ifstream global_header_file(global_header_path, std::ios::binary);
+    if (!global_header_file) {
+        std::cerr << "无法打开HNSW全局参数文件: " << global_header_path << std::endl;
+        return;
+    }
+    
+    // 定义全局参数结构
+    struct HNSWGlobalHeader {
+        uint32_t M;
+        uint32_t M_max;
+        uint32_t efConstruction;
+        uint32_t m_L;
+        uint32_t max_level;
+        uint32_t num_nodes;
+        uint32_t dim;
+        uint64_t next_id;  // 保存的next_id值
+    };
+    
+    // 读取全局参数
+    HNSWGlobalHeader header;
+    global_header_file.read(reinterpret_cast<char*>(&header), sizeof(header));
+    if (!global_header_file.good()) {
+        std::cerr << "读取HNSW全局参数失败" << std::endl;
+        global_header_file.close();
+        return;
+    }
+    global_header_file.close();
+    
+    // 确保HNSW对象是空的或者已重置
+    // 如果有必要，可以先重置HNSW对象
+    myHNSW = HNSW(); // 重置HNSW对象
+    myHNSW.crtLevel = header.max_level;
+    myHNSW.layers.resize(header.max_level + 1);
+    myHNSW.next_id = header.next_id;
+    
+    // 2. 读取已删除节点ID
+    std::string deleted_nodes_path = hnsw_data_root + "/deleted_nodes.bin";
+    if (utils::fileExists(deleted_nodes_path)) {
+        std::ifstream deleted_nodes_file(deleted_nodes_path, std::ios::binary);
+        if (deleted_nodes_file) {
+            // 读取已删除的节点ID
+            uint64_t id;
+            while (deleted_nodes_file.read(reinterpret_cast<char*>(&id), sizeof(uint64_t))) {
+                myHNSW.deleted_node_ids.insert(id);
+            }
+            deleted_nodes_file.close();
+        }
+    }
+    
+    // 3. 读取节点目录
+    std::string nodes_dir = hnsw_data_root + "/nodes";
+    if (!utils::dirExists(nodes_dir)) {
+        std::cerr << "HNSW节点目录不存在: " << nodes_dir << std::endl;
+        return;
+    }
+    
+    // 4. 创建临时存储，将ID映射到节点指针
+    std::vector<std::string> node_dirs;
+    utils::scanDir(nodes_dir, node_dirs);
+    std::unordered_map<uint64_t, Node*> id_to_base_node;
+    
+    // 第一次遍历：创建所有节点
+    for (const auto& node_dir_name : node_dirs) {
+        uint64_t node_id = std::stoull(node_dir_name);
+        
+        // 如果节点已被删除，则跳过
+        if (myHNSW.deleted_node_ids.find(node_id) != myHNSW.deleted_node_ids.end()) {
+            continue;
+        }
+        
+        std::string node_dir = nodes_dir + "/" + node_dir_name;
+        
+        // 读取节点头信息
+        std::string header_path = node_dir + "/header.bin";
+        if (!utils::fileExists(header_path)) {
+            std::cerr << "节点头文件不存在: " << header_path << std::endl;
+            continue;
+        }
+        
+        std::ifstream header_file(header_path, std::ios::binary);
+        if (!header_file) {
+            std::cerr << "无法打开节点头文件: " << header_path << std::endl;
+            continue;
+        }
+        
+        // 定义节点头信息结构
+        struct NodeHeader {
+            uint32_t max_level;
+            uint64_t key_of_embedding_vector;
+        };
+        
+        // 读取节点头信息
+        NodeHeader node_header;
+        header_file.read(reinterpret_cast<char*>(&node_header), sizeof(node_header));
+        if (!header_file.good()) {
+            std::cerr << "读取节点头信息失败: " << header_path << std::endl;
+            header_file.close();
+            continue;
+        }
+        header_file.close();
+        
+        // 获取向量数据
+        uint64_t key = node_header.key_of_embedding_vector;
+        std::vector<float> vec;
+        if (vectors.find(key) != vectors.end()) {
+            vec = vectors[key];
+        } else {
+            std::cerr << "找不到节点对应的向量，key=" << key << std::endl;
+            // 使用空向量继续
+            vec.resize(header.dim);
+        }
+        
+        // 创建节点结构，从最高层开始，同时传入已知的node_id
+        Node* higher_node = nullptr;
+        for (int level = node_header.max_level; level >= 0; level--) {
+            Node* node = new Node(key, vec, higher_node, node_id);
+            if (higher_node != nullptr) {
+                higher_node->lowerLevel = node;
+            }
+            higher_node = node;
+            
+            // 将节点添加到对应层
+            if (level >= myHNSW.layers.size()) {
+                myHNSW.layers.resize(level + 1);
+            }
+            
+            myHNSW.layers[level].push_back(node);
+            
+            // 若是最底层节点，存储id到节点的映射
+            if (level == 0) {
+                id_to_base_node[node_id] = node;
+            }
+        }
+    }
+    
+    // 第二次遍历：构建邻接关系
+    for (const auto& node_dir_name : node_dirs) {
+        uint64_t node_id = std::stoull(node_dir_name);
+        
+        // 如果节点已被删除，则跳过
+        if (myHNSW.deleted_node_ids.find(node_id) != myHNSW.deleted_node_ids.end()) {
+            continue;
+        }
+        
+        // 检查节点是否存在
+        if (id_to_base_node.find(node_id) == id_to_base_node.end()) {
+            continue;
+        }
+        
+        std::string node_dir = nodes_dir + "/" + node_dir_name;
+        std::string edges_dir = node_dir + "/edges";
+        if (!utils::dirExists(edges_dir)) {
+            std::cerr << "节点边目录不存在: " << edges_dir << std::endl;
+            continue;
+        }
+        
+        // 读取节点头信息获取最大层级
+        std::string header_path = node_dir + "/header.bin";
+        std::ifstream header_file(header_path, std::ios::binary);
+        if (!header_file) {
+            continue;
+        }
+        
+        struct NodeHeader {
+            uint32_t max_level;
+            uint64_t key_of_embedding_vector;
+        };
+        
+        NodeHeader node_header;
+        header_file.read(reinterpret_cast<char*>(&node_header), sizeof(node_header));
+        header_file.close();
+        
+        // 获取基础节点（最底层）
+        Node* base_node = id_to_base_node[node_id];
+        
+        // 获取该节点在每一层的指针
+        std::vector<Node*> nodes_by_level(node_header.max_level + 1);
+        nodes_by_level[0] = base_node;
+        Node* current = base_node;
+        for (int level = 1; level <= node_header.max_level; level++) {
+            current = current->higherLevel;
+            nodes_by_level[level] = current;
+        }
+        
+        // 读取每层的边文件
+        for (int level = 0; level <= node_header.max_level; level++) {
+            std::string edge_file_path = edges_dir + "/" + std::to_string(level) + ".bin";
+            if (!utils::fileExists(edge_file_path)) {
+                std::cerr << "边文件不存在: " << edge_file_path << std::endl;
+                continue;
+            }
+            
+            std::ifstream edge_file(edge_file_path, std::ios::binary);
+            if (!edge_file) {
+                std::cerr << "无法打开边文件: " << edge_file_path << std::endl;
+                continue;
+            }
+            
+            // 读取邻居数量
+            uint32_t num_edges;
+            edge_file.read(reinterpret_cast<char*>(&num_edges), sizeof(num_edges));
+            if (!edge_file.good()) {
+                std::cerr << "读取边数量失败: " << edge_file_path << std::endl;
+                edge_file.close();
+                continue;
+            }
+            
+            // 读取邻居ID并添加到邻接表
+            for (uint32_t i = 0; i < num_edges; i++) {
+                uint64_t neighbor_id;
+                edge_file.read(reinterpret_cast<char*>(&neighbor_id), sizeof(neighbor_id));
+                if (!edge_file.good()) {
+                    std::cerr << "读取邻居ID失败: " << edge_file_path << std::endl;
+                    break;
+                }
+                
+                // 跳过已删除的邻居节点
+                if (myHNSW.deleted_node_ids.find(neighbor_id) != myHNSW.deleted_node_ids.end()) {
+                    continue;
+                }
+                
+                // 查找邻居节点 - 使用基础节点的映射
+                if (id_to_base_node.find(neighbor_id) != id_to_base_node.end()) {
+                    // 根据层级找到正确的邻居节点
+                    Node* base_neighbor = id_to_base_node[neighbor_id];
+                    Node* level_neighbor = base_neighbor;
+                    
+                    // 向上移动到对应层级
+                    for (int l = 0; l < level; l++) {
+                        level_neighbor = level_neighbor->higherLevel;
+                        if (!level_neighbor) {
+                            std::cerr << "错误：邻居节点层级不足，无法建立连接" << std::endl;
+                            break;
+                        }
+                    }
+                    
+                    if (level_neighbor) {
+                        // 添加邻居
+                        nodes_by_level[level]->neighbours.push_back(level_neighbor);
+                    }
+                }
+            }
+            
+            edge_file.close();
+        }
+    }
+    
+    std::cout << "成功从磁盘加载HNSW索引结构: " << hnsw_data_root << std::endl;
+    std::cout << "节点总数: " << id_to_base_node.size() << ", 已删除节点数: " << myHNSW.deleted_node_ids.size() << std::endl;
+}
