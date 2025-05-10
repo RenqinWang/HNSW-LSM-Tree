@@ -149,4 +149,47 @@ static inline int rmfile(const char *path) {
 #endif
 }
 
+/**
+ * Recursively delete a directory and all its contents
+ * @param path directory to be deleted.
+ * @return 0 if delete successfully, -1 otherwise.
+ */
+static inline int rmdir_r(const char *path) {
+    std::vector<std::string> files;
+    std::string dirPath(path);
+    
+    // 确保路径以'/'结尾
+    if (dirPath.back() != '/') {
+        dirPath += '/';
+    }
+    
+    // 如果目录不存在，直接返回成功
+    if (!dirExists(dirPath)) {
+        return 0;
+    }
+    
+    // 获取目录中的所有文件和子目录
+    scanDir(dirPath, files);
+    
+    // 遍历并删除所有文件和子目录
+    for (const auto& file : files) {
+        std::string fullPath = dirPath + file;
+        
+        if (dirExists(fullPath)) {
+            // 如果是目录，递归删除
+            if (rmdir_r(fullPath.c_str()) != 0) {
+                return -1;
+            }
+        } else {
+            // 如果是文件，直接删除
+            if (rmfile(fullPath.c_str()) != 0) {
+                return -1;
+            }
+        }
+    }
+    
+    // 删除空目录
+    return rmdir(path);
+}
+
 } // namespace utils
