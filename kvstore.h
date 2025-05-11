@@ -32,13 +32,14 @@ private:
     // 用于缓存需要持久化的key-vector对
     std::map<uint64_t, std::vector<float>> vector_buffer;
     
-    HNSW myHNSW;
+    
 
 
 public:
     KVStore(const std::string &dir);
 
     ~KVStore();
+    HNSW myHNSW;
 
     void put(uint64_t key, const std::string &s) override;
     

@@ -14,28 +14,34 @@ struct CompareByDistance {
 };
 
 void HNSW::insert(std::vector<float> &vec, std::uint64_t index) {
-    uint64_t id = next_id;
-    next_id++;
     // 确定是否已有相同的index
     if (!layers.empty() && !layers[0].empty()) {
         for (const auto& n : layers[0]) {
             if (n->index == index) {
-                bool is_same = true;
-                for (int i = 0; i < n->vec.size(); i++) {
-                    if (vec[i] != n->vec[i]) {
-                        is_same = false;
-                        break;
-                    }
-                }
+                if (deleted_node_ids.find(n->id) == deleted_node_ids.end()) {
+                    deleted_node_ids.insert(n->id); 
+                    // bool is_same = true;
+                    // for (int i = 0; i < n->vec.size(); i++) {
+                    //     if (vec[i] != n->vec[i]) {
+                    //         is_same = false;
+                    //         break;
+                    //     }
+                    // }
 
-                if (!is_same) {
-                    deleted_node_ids.insert(n->id); break;
-                } else {
-                    return;
+                    // if (!is_same) {
+                    //     deleted_node_ids.insert(n->id); 
+                    //     break;
+                    // } else {
+                    //      // return;
+                    // }
                 }
+                
             }
         }
     }
+
+    uint64_t id = next_id;
+    next_id++;
     
     /* 确定最高层位置 */
     int level =  my_rand();
@@ -217,7 +223,7 @@ std::vector<std::uint64_t> HNSW::search(std::vector<float> query, int k) {
 
     // 3
     nearestNode = nearestNode->find_whole_level(query);
-    std::vector<Node*> top_k = BFS_search(nearestNode, query, k);
+    std::vector<Node*> top_k = BFS_search(nearestNode, query, k, true);
 
     std::vector<std::uint64_t> ret;
     for (Node* tmp : top_k) {
@@ -227,7 +233,7 @@ std::vector<std::uint64_t> HNSW::search(std::vector<float> query, int k) {
 }
 
 // 对删除节点采取lazy实现，仅在最后结果筛选中排除 TODO
-std::vector<Node*> HNSW::BFS_search(Node* nearestNode, std::vector<float> &vec, int k) {
+std::vector<Node*> HNSW::BFS_search(Node* nearestNode, std::vector<float> &vec, int k, bool isDelete) {
 
      // 使用优先队列维护与q最近的efConstruction个节点
     std::priority_queue<std::pair<Node*, double>, 
@@ -251,6 +257,7 @@ std::vector<Node*> HNSW::BFS_search(Node* nearestNode, std::vector<float> &vec, 
     
     // BFS搜索过程 遍历所有候选人；候选人最多为efConstruction个
     while (!candidates.empty()) {
+        tolerance = 0;
         auto current = candidates.top();
         candidates.pop();
         
@@ -267,7 +274,7 @@ std::vector<Node*> HNSW::BFS_search(Node* nearestNode, std::vector<float> &vec, 
                 double neighborDist = cal(neighbor->vec, vec, true);
                 
                 // 如果results未满或者neighborDist小于results中最远距离
-                if (results.size() < efConstruction || neighborDist < longestDist) {
+                if (results.size() < efConstruction + tolerance || neighborDist < longestDist) {
                     candidates.push({neighbor, neighborDist});
                     results.push({neighbor, neighborDist});
                     if (neighborDist > longestDist) {
@@ -289,10 +296,13 @@ std::vector<Node*> HNSW::BFS_search(Node* nearestNode, std::vector<float> &vec, 
         auto current_node = results.top().first;
         results.pop();
         
-        // 检查节点是否已被删除
-        if (deleted_node_ids.find(current_node->id) != deleted_node_ids.end()) {
-            continue;
+        if (isDelete) {
+            // 检查节点是否已被删除
+            if (deleted_node_ids.find(current_node->id) != deleted_node_ids.end()) {
+                continue;
+            }
         }
+        
         
         top_k.push_back(current_node);
     }

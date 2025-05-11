@@ -90,7 +90,7 @@ public:
 
 private:
     int my_rand();
-    std::vector<Node*> BFS_search(Node* nearestNode, std::vector<float> &vec, int k = max_connection);
+    std::vector<Node*> BFS_search(Node* nearestNode, std::vector<float> &vec, int k = max_connection, bool isDelete = false);
     
 };
 
