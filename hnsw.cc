@@ -29,7 +29,7 @@ void HNSW::insert(std::vector<float> &vec, std::uint64_t index) {
                 }
 
                 if (!is_same) {
-                    deleted_node_ids.insert(n->id);
+                    deleted_node_ids.insert(n->id); break;
                 } else {
                     return;
                 }
@@ -39,7 +39,7 @@ void HNSW::insert(std::vector<float> &vec, std::uint64_t index) {
     
     /* 确定最高层位置 */
     int level =  my_rand();
-    level = (level > 8) ? 8 : level;
+    level = (level > 20) ? 20 : level;
 
     /* 处理超出当前已有层的部分 */
     Node* node = nullptr;
@@ -96,6 +96,7 @@ void HNSW::insert(std::vector<float> &vec, std::uint64_t index) {
         std::vector<Node*> nodes = BFS_search(nearestNode, vec);
     
         if (nodes.empty()) {
+            level--;
             continue;
         }
         nearestNode = nodes[0]->lowerLevel;
@@ -271,11 +272,11 @@ std::vector<Node*> HNSW::BFS_search(Node* nearestNode, std::vector<float> &vec, 
                     results.push({neighbor, neighborDist});
                     if (neighborDist > longestDist) {
                         longestDist = (dist + neighborDist) / 2;
-                        //longestDist = neighborDist;
                     }
                     
                     // 如果results已满，移除最远的节点
-                    if (results.size() > efConstruction + tolerance) {
+                    if ((results.size() > efConstruction + tolerance) ||
+                        (deleted_node_ids.find(neighbor->id) != deleted_node_ids.end())) {
                         tolerance++;
                     }
                 }

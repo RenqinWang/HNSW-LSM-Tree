@@ -119,3 +119,42 @@ target_include_directories(HNSW_Persistent_Test_Phase2 PRIVATE
 )
 
 target_link_libraries(HNSW_Persistent_Test_Phase2 PRIVATE embedding llama)
+
+
+add_executable(100k_Test_Phase1 
+    100k_Test_Phase1.cpp
+    ${PARENT_DIR}/kvstore.cc
+    ${PARENT_DIR}/skiplist.cpp
+    ${PARENT_DIR}/sstable.cpp
+    ${PARENT_DIR}/bloom.cpp
+    ${PARENT_DIR}/sstablehead.cpp
+    ${PARENT_DIR}/hnsw.cc
+    ${PARENT_DIR}/storage/svtable.cpp
+)
+
+target_include_directories(100k_Test_Phase1 PRIVATE 
+    ${PARENT_DIR}
+    # ${PARENT_DIR}/third_party/llama.cpp
+    # ${PARENT_DIR}/third_party/llama.cpp/common
+)
+
+target_link_libraries(100k_Test_Phase1 PRIVATE embedding llama)
+
+add_executable(100k_Test_Phase2 
+    100k_Test_Phase2.cpp
+    ${PARENT_DIR}/kvstore.cc
+    ${PARENT_DIR}/skiplist.cpp
+    ${PARENT_DIR}/sstable.cpp
+    ${PARENT_DIR}/bloom.cpp
+    ${PARENT_DIR}/sstablehead.cpp
+    ${PARENT_DIR}/hnsw.cc
+    ${PARENT_DIR}/storage/svtable.cpp
+)
+
+target_include_directories(100k_Test_Phase2 PRIVATE 
+    ${PARENT_DIR}
+    # ${PARENT_DIR}/third_party/llama.cpp
+    # ${PARENT_DIR}/third_party/llama.cpp/common
+)
+
+target_link_libraries(100k_Test_Phase2 PRIVATE embedding llama)

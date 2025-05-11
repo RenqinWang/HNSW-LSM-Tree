@@ -12,9 +12,9 @@
 #include <random>
 #include <unordered_set>
 
-const int efConstruction = 40; // 可以根据需要调整
-const int max_connection = 10; // 每个节点的最大连接数，可以根据需要调整
-const int M_max = 15;
+const int efConstruction = 50; // 可以根据需要调整
+const int max_connection = 12; // 每个节点的最大连接数，可以根据需要调整
+const int M_max = 18;
 const int m_L = 6;
 
 extern int cal_times;

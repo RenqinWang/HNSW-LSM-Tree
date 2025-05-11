@@ -41,6 +41,9 @@ public:
     ~KVStore();
 
     void put(uint64_t key, const std::string &s) override;
+    
+    // 重载put函数，直接接受向量，绕过embedding过程
+    void put(uint64_t key, const std::string &s, const std::vector<float> &vector);
 
     std::string get(uint64_t key) override;
 
