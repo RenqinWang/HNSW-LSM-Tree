@@ -31,12 +31,14 @@ private:
     
     // 用于缓存需要持久化的key-vector对
     std::map<uint64_t, std::vector<float>> vector_buffer;
+
+    bool isEnableHNSW;
     
     
 
 
 public:
-    KVStore(const std::string &dir);
+    KVStore(const std::string &dir, bool isEnableHNSW = true);
 
     ~KVStore();
     HNSW myHNSW;

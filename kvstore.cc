@@ -60,8 +60,9 @@ std::vector<std::pair<uint64_t, std::string>> mergeSort( std::vector<std::pair<u
 
 
 
-KVStore::KVStore(const std::string &dir) :
-    KVStoreAPI(dir) // read from sstables
+KVStore::KVStore(const std::string &dir, bool isEnableHNSW) :
+    KVStoreAPI(dir), // read from sstables
+    isEnableHNSW(isEnableHNSW)
 {
     for (totalLevel = 0;; ++totalLevel) {
         std::string path = dir + "/level-" + std::to_string(totalLevel) + "/";
