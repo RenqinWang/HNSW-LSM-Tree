@@ -158,3 +158,36 @@ target_include_directories(100k_Test_Phase2 PRIVATE
 )
 
 target_link_libraries(100k_Test_Phase2 PRIVATE embedding llama)
+
+# persistence test
+add_executable(persistence 
+    persistence.cc
+    ${PARENT_DIR}/kvstore.cc
+    ${PARENT_DIR}/skiplist.cpp
+    ${PARENT_DIR}/sstable.cpp
+    ${PARENT_DIR}/bloom.cpp
+    ${PARENT_DIR}/sstablehead.cpp
+    ${PARENT_DIR}/hnsw.cc
+    ${PARENT_DIR}/storage/svtable.cpp
+)
+target_include_directories(persistence PRIVATE 
+    ${PARENT_DIR}
+)
+target_link_libraries(persistence PRIVATE embedding llama)
+
+
+# correctness test
+add_executable(correctness 
+    correctness.cc
+    ${PARENT_DIR}/kvstore.cc
+    ${PARENT_DIR}/skiplist.cpp
+    ${PARENT_DIR}/sstable.cpp
+    ${PARENT_DIR}/bloom.cpp
+    ${PARENT_DIR}/sstablehead.cpp
+    ${PARENT_DIR}/hnsw.cc
+    ${PARENT_DIR}/storage/svtable.cpp
+)
+target_include_directories(correctness PRIVATE 
+    ${PARENT_DIR}
+)
+target_link_libraries(correctness PRIVATE embedding llama)

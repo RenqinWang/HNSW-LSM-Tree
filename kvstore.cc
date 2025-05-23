@@ -18,10 +18,64 @@
 
 #include <mytimer.h>
 
+#include <pthread.h>
+
+using SimKVTuple = std::tuple<double, uint64_t, std::string>;
+
+
 static const std::string DEL = "~DELETED~";
 const uint32_t MAXSIZE       = 2 * 1024 * 1024;
 
+// 使用自定义比较函数创建小顶堆，使得相似度最小的在堆顶
+auto comp = [](const SimKVTuple& a, const SimKVTuple& b) {
+    return std::get<0>(a) > std::get<0>(b); // 注意这里是大于号，创建小顶堆
+};
 
+struct ThreadArgs
+{
+    std::map<uint64_t, std::vector<float>>::iterator it_begin;
+    std::map<uint64_t, std::vector<float>>::iterator it_end;
+    std::priority_queue<SimKVTuple, 
+                    std::vector<SimKVTuple>, 
+                    decltype(comp)> 
+        *top_k;
+    pthread_mutex_t *mutex;
+    std::vector<float> *query_vector;
+    int k;
+    KVStore* store;
+};
+
+    
+
+
+void* thread(void* args) {
+    ThreadArgs a = *(ThreadArgs *) args;
+    auto it_begin = a.it_begin;
+    auto it_end = a.it_end;
+    for (auto it = it_begin; it != it_end; it++) {
+        // 计算余弦相似度
+        double similarity = cal(*(a.query_vector), it->second);
+
+        std::string res = a.store->get(it->first);
+
+        pthread_mutex_lock(a.mutex);
+        
+        if (res.length() && res != DEL) {
+            // 如果堆中元素少于k个，直接添加
+            if (a.top_k->size() < a.k) {
+                a.top_k->push(std::make_tuple(similarity, it->first, res));
+            } 
+            // 否则只有当相似度大于当前堆顶的最小相似度时，才插入
+            else if (similarity > std::get<0>(a.top_k->top())) {
+                a.top_k->pop();
+                a.top_k->push(std::make_tuple(similarity, it->first, res));
+            }
+        }
+        pthread_mutex_unlock(a.mutex);
+    }
+
+    return nullptr;
+}
 
 std::vector<std::pair<uint64_t, std::string>> mergeSort( std::vector<std::pair<uint64_t, std::string>> &left, 
                 std::vector<std::pair<uint64_t, std::string>> &right) {
@@ -105,12 +159,9 @@ KVStore::~KVStore()
  * No return values for simplicity.
  */
 void KVStore::put(uint64_t key, const std::string &val) {
-    std::cout << "[PUT] key=" << key << ", val_len=" << val.length() << std::endl;
-    std::vector<float> vector;
-    if (val == DEL) {
-        vector = std::vector<float>(DIM, std::numeric_limits<float>::max());
-    } else {
-        // 生成embedding向量
+    //std::cout << "[PUT] key=" << key << ", val_len=" << val.length() << std::endl;
+    std::vector<float> vector = std::vector<float>(DIM, std::numeric_limits<float>::max());
+    if (val != DEL && isEnableHNSW) {
         vector = embedding_single(val);
     }
     
@@ -124,15 +175,16 @@ void KVStore::put(uint64_t key, const std::string &val) {
  * This version bypasses the embedding process.
  */
 void KVStore::put(uint64_t key, const std::string &val, const std::vector<float> &vector) {
-    if (val != DEL) {
-        // 直接存储预计算的向量
+    // 直接存储预计算的向量
         vectors[key] = vector;
+    if (val != DEL && isEnableHNSW) {
+        
         
         // 插入小世界索引
         myHNSW.insert(vectors[key], key);
 
         // 将向量添加到buffer中，稍后批量持久化
-        vector_buffer[key] = vectors[key];
+        //vector_buffer[key] = vectors[key];
     }
     
     // 以下部分与原始put函数相同，处理字符串存储
@@ -172,7 +224,7 @@ void KVStore::put(uint64_t key, const std::string &val, const std::vector<float>
  */
 std::string KVStore::get(uint64_t key) //
 {
-    std::cout << "[GET] key=" << key << std::endl;
+    //std::cout << "[GET] key=" << key << std::endl;
     uint64_t time = 0;
     int goalOffset;
     uint32_t goalLen;
@@ -221,15 +273,18 @@ std::string KVStore::get(uint64_t key) //
  * Returns false iff the key is not found.
  */
 bool KVStore::del(uint64_t key) {
-    std::cout << "[DEL] key=" << key << std::endl;
+    //std::cout << "[DEL] key=" << key << std::endl;
     // 从HNSW删除，只保存ID而非向量
-    for (auto* n: myHNSW.layers[0]) {
-        if (n->index == key) {
-            myHNSW.deleted_node_ids.insert(n->id);
-            std::cout << "[DEL_add] id=" << n->id << std::endl;
-            break;
+    if (isEnableHNSW) {
+        for (auto* n: myHNSW.layers[0]) {
+            if (n->index == key) {
+                myHNSW.deleted_node_ids.insert(n->id);
+                //std::cout << "[DEL_add] id=" << n->id << std::endl;
+                break;
+            }
         }
     }
+    
     
     // if (vectors.find(key) != vectors.end()) {
         
@@ -396,7 +451,7 @@ void KVStore::scan(uint64_t key1, uint64_t key2, std::list<std::pair<uint64_t, s
 
 
 void KVStore::compaction() {
-    std::cout << "[COMPACTION] 开始压缩，总层级=" << totalLevel << std::endl;
+    //std::cout << "[COMPACTION] 开始压缩，总层级=" << totalLevel << std::endl;
     int curLevel = 0;
     
     for (curLevel = 0; curLevel <= totalLevel; ++curLevel) {
@@ -564,7 +619,7 @@ void KVStore::compaction() {
 }
 
 void KVStore::delsstable(std::string filename) {
-    std::cout << "[DEL_SSTABLE] 删除文件: " << filename << std::endl;
+    //std::cout << "[DEL_SSTABLE] 删除文件: " << filename << std::endl;
     for (int level = 0; level <= totalLevel; ++level) {
         int size = sstableIndex[level].size(), flag = 0;
         for (int i = 0; i < size; ++i) {
@@ -584,7 +639,7 @@ void KVStore::delsstable(std::string filename) {
 }
 
 void KVStore::addsstable(sstable ss, int level) {
-    std::cout << "[ADD_SSTABLE] level=" << level << ", 文件=" << ss.getHead().getFilename() << std::endl;
+    //std::cout << "[ADD_SSTABLE] level=" << level << ", 文件=" << ss.getHead().getFilename() << std::endl;
     sstableIndex[level].push_back(ss.getHead());
 }
 
@@ -632,12 +687,12 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::stri
 
     // 使用小顶堆来维护top-k结果，空间复杂度为O(k)
     // 元组结构：<相似度, 键, 值>
-    using SimKVTuple = std::tuple<double, uint64_t, std::string>;
+    // using SimKVTuple = std::tuple<double, uint64_t, std::string>;
     
-    // 使用自定义比较函数创建小顶堆，使得相似度最小的在堆顶
-    auto comp = [](const SimKVTuple& a, const SimKVTuple& b) {
-        return std::get<0>(a) > std::get<0>(b); // 注意这里是大于号，创建小顶堆
-    };
+    // // 使用自定义比较函数创建小顶堆，使得相似度最小的在堆顶
+    // auto comp = [](const SimKVTuple& a, const SimKVTuple& b) {
+    //     return std::get<0>(a) > std::get<0>(b); // 注意这里是大于号，创建小顶堆
+    // };
     std::priority_queue<SimKVTuple, 
                         std::vector<SimKVTuple>, 
                         decltype(comp)> 
@@ -692,6 +747,88 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::stri
     return result;
 }
 
+std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_parallel(std::string query, int k, double* t) {
+    // 将查询字符串转换为嵌入向量
+    std::vector<float> query_vector = embedding_single(query);
+    if (query_vector.empty() || k <= 0) {
+        return {}; // 如果无法生成查询向量或k无效，返回空结果
+    }
+    
+    time_point t1 = myclock::now();
+
+    std::priority_queue<SimKVTuple, 
+                        std::vector<SimKVTuple>, 
+                        decltype(comp)> 
+        top_k(comp);
+
+    // 创建相关资源
+    pthread_mutex_t mutex;
+    pthread_mutex_init(&mutex, NULL);
+    pthread_t threads[THREAD_NUM];
+    ThreadArgs threadArgs[THREAD_NUM];
+
+    auto it_begin = vectors.begin();
+    auto it_end = it_begin;
+    size_t partSize = vectors.size() / THREAD_NUM;
+
+    for (int i = 0; i < THREAD_NUM; i++) {
+        if (i != THREAD_NUM - 1) {
+            std::advance(it_end, partSize); 
+        } else {
+            it_end = vectors.end();
+        }
+
+        //创建线程
+        threadArgs[i].it_begin = it_begin;
+        threadArgs[i].it_end = it_end;
+        threadArgs[i].mutex = &mutex;
+        threadArgs[i].query_vector = &query_vector;
+        threadArgs[i].top_k = &top_k;
+        threadArgs[i].k = k;
+        threadArgs[i].store = this;
+        int rc = pthread_create(&threads[i], NULL, thread, (void *)(&threadArgs[i]));
+
+        std::advance(it_begin, partSize);
+
+    }
+    //time_point t1 = myclock::now();
+
+
+    for (int i = 0; i < THREAD_NUM; i++) {
+        pthread_join(threads[i], NULL);
+    }
+    
+    
+    // 从堆中提取结果并按相似度从高到低排序
+    std::vector<std::pair<std::uint64_t, std::string>> result;
+    std::vector<SimKVTuple> temp;
+    
+    // 从堆中提取所有元素
+    while (!top_k.empty()) {
+        temp.push_back(top_k.top());
+        top_k.pop();
+    }
+    
+    // 按相似度降序排序
+    std::sort(temp.begin(), temp.end(), 
+        [](const SimKVTuple& a, const SimKVTuple& b) {
+            return std::get<0>(a) > std::get<0>(b);
+        });
+    
+    // 构建最终结果
+    for (const auto& item : temp) {
+        result.emplace_back(std::get<1>(item), std::get<2>(item));
+    }
+
+    time_point t2 = myclock::now();
+    if (t) {
+        (*t) += std::chrono::duration<double>(t2 -t1).count();
+    }
+
+    pthread_mutex_destroy(&mutex);
+    
+    return result;
+}
 
  
 std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std::string query, int k, double* t) {

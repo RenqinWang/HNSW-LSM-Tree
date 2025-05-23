@@ -64,7 +64,8 @@ protected:
     bool verbose;
 
 public:
-    Test(const std::string &dir, bool v = true) : store(dir), verbose(v) {
+// TODO 在此处更改以省去hnsw
+    Test(const std::string &dir, bool v = true) : store(dir, false), verbose(v) {
         nr_tests         = 0;
         nr_passed_tests  = 0;
         nr_phases        = 0;

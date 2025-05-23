@@ -15,6 +15,8 @@
 #include "mytimer.h"
 
 const int DIM = 768;
+const int THREAD_NUM = 16;
+
 
 
 class KVStore : public KVStoreAPI {
@@ -64,6 +66,8 @@ public:
     std::string fetchString(std::string file, int startOffset, uint32_t len);
 
     std::vector<std::pair<std::uint64_t, std::string>> search_knn(std::string query, int k, double* t = nullptr);
+
+    std::vector<std::pair<std::uint64_t, std::string>> search_knn_parallel(std::string query, int k, double* t = nullptr);
 
     std::vector<std::pair<std::uint64_t, std::string>> search_knn_hnsw(std::string query, int k, double* t = nullptr);
 

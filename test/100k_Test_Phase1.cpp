@@ -6,6 +6,8 @@
 #include <random>
 #include <chrono>
 
+extern const int THREAD_NUM;
+
 // 加载文本数据
 std::vector<std::string> load_text(std::string filename) {
   std::ifstream file(filename);
@@ -25,6 +27,7 @@ std::vector<std::vector<float>> load_embeddings(std::string filename) {
   std::ifstream file(filename);
   std::string line;
   std::vector<std::vector<float>> embeddings;
+  int index = 0;
   
   while (std::getline(file, line)) {
     std::vector<float> embedding;
@@ -53,7 +56,7 @@ std::vector<std::vector<float>> load_embeddings(std::string filename) {
 
 int main() {
   // 初始化KVStore
-  KVStore store("data/");
+  KVStore store("data/", false);
   store.reset();
   
   std::cout << "Loading text data from cleaned_text_100k.txt..." << std::endl;
@@ -70,80 +73,57 @@ int main() {
   
   std::cout << "Successfully loaded " << text.size() << " text entries and " 
             << embeddings.size() << " embedding vectors" << std::endl;
+
+  const int SIZE = text.size();
   
   // 将所有100k样本插入KVStore
   std::cout << "Inserting all 100k samples into the KVStore..." << std::endl;
   auto start_time = std::chrono::steady_clock::now();
   
-  for (int i = 0; i < 20000; i+=2) {
-    // 将索引作为key，文本作为value，向量作为embedding
-    store.put(i, text[i], embeddings[i]);
-    
-    if ((i + 1) % 10000 == 0) {
-      auto current_time = std::chrono::steady_clock::now();
-      auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(current_time - start_time).count();
-      std::cout << "Inserted " << (i + 1) << " samples, time elapsed: " << elapsed << "s" << std::endl;
+  for (int j  = 0; j < 1; j++) {
+    for (int i = 0; i < SIZE; i+=2) {
+      // 将索引作为key，文本作为value，向量作为embedding
+      store.put(i + j * 100000, text[i], embeddings[i]);
+      
+      // if ((i + j * 100000) % 10000 == 0) {
+      //   auto current_time = std::chrono::steady_clock::now();
+      //   auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(current_time - start_time).count();
+      //   std::cout << "Inserted " << (i + j * 100000)/ 2 << " samples, time elapsed: " << elapsed << "s" << std::endl;
+      // }
     }
   }
+  
+
+  auto finish_time = std::chrono::steady_clock::now();
   
   std::cout << "All samples inserted successfully!" << std::endl;
+  // std::cout << "[PUT TIME]: " << std::chrono::duration_cast<std::chrono::seconds>(finish_time - start_time).count() 
+  //           << "s" << std::endl;
   
-  // 创建随机数生成器，用于随机选择100个样本作为查询
-  std::random_device rd;
-  std::mt19937 gen(rd());
-  std::uniform_int_distribution<> dist(0, text.size() / 2);
   
-  // 选择100个随机索引
-  std::vector<int> test_indices;
-  for (int i = 0; i < 100; i++) {
-    int idx = dist(gen) * 2;
-    test_indices.push_back(idx);
-  }
-  
-  // 保存测试集的索引，以便Phase2可以使用相同的数据
-  std::ofstream index_file("data/test_indices.txt");
-  for (int idx : test_indices) {
-    index_file << idx << std::endl;
-  }
-  index_file.close();
-  
-  std::cout << "Performing KNN search for 100 random queries..." << std::endl;
-  
-  // 为每个查询执行search_knn_hnsw查询，并保存结果
-  std::ofstream result_file("data/knn_results.txt");
-  
-  // 设置k值
-  int k = 3;
-  
-  for (int i = 0; i < test_indices.size(); i++) {
-    int idx = test_indices[i];
-    std::string query_text = text[idx];
-    
-    // 查询HNSW索引
-    std::vector<std::pair<std::uint64_t, std::string>> hnsw_result = 
-        store.search_knn_hnsw(query_text, k);
-    
-    // 保存查询和结果到文件
-    result_file << "QUERY " << i << " (index=" << idx << "): " << query_text << std::endl;
-    result_file << "RESULTS:" << std::endl;
-    
-    for (int j = 0; j < hnsw_result.size(); j++) {
-      result_file << "  " << j << ". key=" << hnsw_result[j].first 
-                  << ", text=" << hnsw_result[j].second << std::endl;
-    }
-    result_file << "------------------------------" << std::endl;
-    
-    if ((i + 1) % 10 == 0) {
-      std::cout << "Processed " << (i + 1) << " queries" << std::endl;
+  // KNN 测试
+  double seq_time = 0;
+  double par_time = 0;
+  std::vector<std::pair<std::uint64_t, std::string>> seq_results;
+  std::vector<std::pair<std::uint64_t, std::string>> par_results;
+
+  int k = 5;
+  std::cout << "\n===== KNN Search 测试 =====" << std::endl;
+
+  auto results_seq = store.search_knn(text[1], k, &seq_time);
+  auto results_par = store.search_knn_parallel(text[1], k, &par_time);
+  for (int j = 0; j < k; j++) {
+    if (results_seq[j].first != results_par[j].first) {
+      std::cout << "[test failed" << j << "]: expected " << results_seq[j].first << " but get " << results_par[j].first << std::endl;
     }
   }
-  
-  result_file.close();
-  
-  std::cout << "Saving HNSW index to disk..." << std::endl;
-  store.save_hnsw_index_to_disk("hnsw_data/");
-  
-  std::cout << "Phase 1 completed successfully" << std::endl;
+  std::cout << "seq_time: " << seq_time << std::endl;
+
+  std::cout << "par_time: " << par_time << std::endl;
+
+  std::cout << "线程数: " << THREAD_NUM << std::endl;
+
+  std::cout << "加速比：" << seq_time / par_time << std::endl;
   
   return 0;
 }
