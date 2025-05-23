@@ -56,21 +56,33 @@ void* thread(void* args) {
         // 计算余弦相似度
         double similarity = cal(*(a.query_vector), it->second);
 
-        std::string res = a.store->get(it->first);
 
         pthread_mutex_lock(a.mutex);
-        
-        if (res.length() && res != DEL) {
-            // 如果堆中元素少于k个，直接添加
-            if (a.top_k->size() < a.k) {
+
+        if (a.top_k->size() < a.k) {
+            std::string res = a.store->get(it->first);
+            if (res.length() && res != DEL) {
                 a.top_k->push(std::make_tuple(similarity, it->first, res));
-            } 
-            // 否则只有当相似度大于当前堆顶的最小相似度时，才插入
-            else if (similarity > std::get<0>(a.top_k->top())) {
+            }
+        } else if (similarity > std::get<0>(a.top_k->top())) {
+            std::string res = a.store->get(it->first);
+            if (res.length() && res != DEL) {
                 a.top_k->pop();
                 a.top_k->push(std::make_tuple(similarity, it->first, res));
             }
         }
+        
+        // if (res.length() && res != DEL) {
+        //     // 如果堆中元素少于k个，直接添加
+        //     if (a.top_k->size() < a.k) {
+        //         a.top_k->push(std::make_tuple(similarity, it->first, res));
+        //     } 
+        //     // 否则只有当相似度大于当前堆顶的最小相似度时，才插入
+        //     else if (similarity > std::get<0>(a.top_k->top())) {
+        //         a.top_k->pop();
+        //         a.top_k->push(std::make_tuple(similarity, it->first, res));
+        //     }
+        // }
         pthread_mutex_unlock(a.mutex);
     }
 
@@ -703,15 +715,17 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::stri
         // 计算余弦相似度
         double similarity = cal(query_vector, vec);
 
-        std::string res = get(key);
-        
-        if (res.length() && res != DEL) {
-            // 如果堆中元素少于k个，直接添加
-            if (top_k.size() < k) {
+
+        if (top_k.size() < k) {
+            std::string res = get(key);
+            if (res.length() && res != DEL) {
                 top_k.push(std::make_tuple(similarity, key, res));
-            } 
-            // 否则只有当相似度大于当前堆顶的最小相似度时，才插入
-            else if (similarity > std::get<0>(top_k.top())) {
+            }
+        } 
+        // 否则只有当相似度大于当前堆顶的最小相似度时，才插入
+        else if (similarity > std::get<0>(top_k.top())) {
+            std::string res = get(key);
+            if (res.length() && res != DEL) {
                 top_k.pop();
                 top_k.push(std::make_tuple(similarity, key, res));
             }

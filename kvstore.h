@@ -15,7 +15,7 @@
 #include "mytimer.h"
 
 const int DIM = 768;
-const int THREAD_NUM = 16;
+const int THREAD_NUM = 8;
 
 
 

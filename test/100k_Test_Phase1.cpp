@@ -110,11 +110,13 @@ int main() {
   int k = 5;
   std::cout << "\n===== KNN Search 测试 =====" << std::endl;
 
-  auto results_seq = store.search_knn(text[1], k, &seq_time);
-  auto results_par = store.search_knn_parallel(text[1], k, &par_time);
+  auto results_seq = store.search_knn(text[2], k, &seq_time);
+  auto results_par = store.search_knn_parallel(text[2], k, &par_time);
   for (int j = 0; j < k; j++) {
     if (results_seq[j].first != results_par[j].first) {
       std::cout << "[test failed" << j << "]: expected " << results_seq[j].first << " but get " << results_par[j].first << std::endl;
+      std::cout << "string_seq: " << results_seq[j].second << std::endl;
+      std::cout << "string_par: " << results_par[j].second << std::endl;
     }
   }
   std::cout << "seq_time: " << seq_time << std::endl;
@@ -123,7 +125,7 @@ int main() {
 
   std::cout << "线程数: " << THREAD_NUM << std::endl;
 
-  std::cout << "加速比：" << seq_time / par_time << std::endl;
+  std::cout << "加速比: " << seq_time / par_time << std::endl;
   
   return 0;
 }
