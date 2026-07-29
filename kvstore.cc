@@ -687,7 +687,6 @@ std::string KVStore::fetchString(std::string file, int startOffset, uint32_t len
     return result; // 返回读取的字符串
 }
 
-
 std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn(std::string query, int k, double* t) {
     // 将查询字符串转换为嵌入向量
     std::vector<float> query_vector = embedding_single(query);
@@ -844,7 +843,6 @@ std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_parallel(
     return result;
 }
 
- 
 std::vector<std::pair<std::uint64_t, std::string>> KVStore::search_knn_hnsw(std::string query, int k, double* t) {
     // 将查询转换为向量
     std::vector<float> query_vector = embedding_single(query);
